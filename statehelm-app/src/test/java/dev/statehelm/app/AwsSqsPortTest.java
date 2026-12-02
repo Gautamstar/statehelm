@@ -70,11 +70,11 @@ class AwsSqsPortTest {
     }
 
     @Test
-    void stubRemainsWhenDisabled() {
+    void noAwsBeansWhenDisabled() {
         runner().run(ctx -> {
             assertThat(ctx).hasNotFailed();
             assertThat(ctx).doesNotHaveBean(SqsClient.class);
-            assertThat(ctx.getBean(SqsPort.class)).isNotInstanceOf(AwsSqsPort.class);
+            assertThat(ctx).doesNotHaveBean(SqsPort.class);
         });
     }
 }
