@@ -44,7 +44,9 @@ public final class SqsTaskInvoker implements TaskInvoker {
 
         try {
             sqsPort.sendMessage(request.resource().trim(), messageBody);
-            return new InvocationResult.WaitingForToken();
+            return request.taskToken() == null
+                    ? new InvocationResult.Success("{}")
+                    : new InvocationResult.WaitingForToken();
         } catch (RuntimeException e) {
             String message = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             return new InvocationResult.Failure(

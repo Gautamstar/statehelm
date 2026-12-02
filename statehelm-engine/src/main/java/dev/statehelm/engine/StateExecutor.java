@@ -349,7 +349,12 @@ final class StateExecutor {
         return switch (result) {
             case InvocationResult.Success ok -> finishTask(c, token, parseResult(ok.outputJson()));
             case InvocationResult.Failure f -> throw new AslRuntimeException(f.error(), f.cause());
-            case InvocationResult.WaitingForToken w -> new Outcome.AwaitToken(token);
+            case InvocationResult.WaitingForToken w -> {
+                if (token == null) {
+                    throw new AslRuntimeException("States.Runtime", "Invoker waited for a token that was never issued");
+                }
+                yield new Outcome.AwaitToken(token);
+            }
         };
     }
 
