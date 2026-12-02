@@ -6,7 +6,16 @@ import dev.statehelm.asl.ChoiceEvaluator;
 import dev.statehelm.asl.IntrinsicEvaluator;
 import dev.statehelm.asl.JsonPathEvaluator;
 import dev.statehelm.asl.PayloadTemplateEvaluator;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.statehelm.asl.RetryPolicy;
 import dev.statehelm.core.asl.AslContext;
+import dev.statehelm.core.asl.AslState;
+import dev.statehelm.core.asl.CatchRule;
+import dev.statehelm.core.asl.MapState;
+import dev.statehelm.core.asl.ParallelState;
+import dev.statehelm.core.asl.RetryRule;
+import dev.statehelm.core.asl.WaitState;
 import dev.statehelm.core.asl.ChoiceRule;
 import dev.statehelm.core.asl.ChoiceState;
 import dev.statehelm.core.asl.FailState;
@@ -18,6 +27,11 @@ import dev.statehelm.targets.InvocationRequest;
 import dev.statehelm.targets.InvocationResult;
 import dev.statehelm.targets.TaskInvoker;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
+import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -41,13 +55,19 @@ final class StateExecutor {
     private final PayloadTemplateEvaluator templates =
             new PayloadTemplateEvaluator(jsonPath, new IntrinsicEvaluator(jsonPath));
     private final ChoiceEvaluator choices = new ChoiceEvaluator(jsonPath);
+    private static final String WAIT_FOR_TOKEN = ".waitForTaskToken";
+
     private final TaskInvoker invoker;
     private final EngineConfig config;
+    private final TaskTokenRepository tokens;
+    private final RetryPolicy retryPolicy;
     private final ExecutorService invocations = Executors.newVirtualThreadPerTaskExecutor();
 
-    StateExecutor(TaskInvoker invoker, EngineConfig config) {
+    StateExecutor(TaskInvoker invoker, EngineConfig config, TaskTokenRepository tokens, RetryPolicy retryPolicy) {
         this.invoker = invoker;
         this.config = config;
+        this.tokens = tokens;
+        this.retryPolicy = retryPolicy;
     }
 
     /** Interprets the step's state. */
@@ -58,17 +78,115 @@ final class StateExecutor {
                 case SucceedState s -> succeed(s, c);
                 case FailState s -> fail(s, c);
                 case ChoiceState s -> choice(s, c);
+                case WaitState s -> wait(s, c);
                 case TaskState s -> task(s, c, lease);
                 default -> throw new AslRuntimeException("States.Runtime", "Unsupported state type " + c.state().type());
             };
         } catch (AslRuntimeException e) {
             return onError(c, e.getErrorCode(), e.getCauseMessage());
+        } catch (RuntimeException e) {
+            return onError(c, "States.Runtime", String.valueOf(e.getMessage()));
         }
     }
 
-    /** Applies retry and catch rules for a failed state; stage 1 only fails the state. */
+    /**
+     * Decides what a failed state does next: run again after a backoff (Retry), jump to a handler
+     * (Catch) or fail. Retry counters live in {@code retry_state} so they survive restarts.
+     */
     Outcome onError(StepContext c, String error, String cause) {
+        AslState state = c.state();
+        boolean isTask = state instanceof TaskState;
+        List<RetryRule> retries = retryRules(state);
+        for (int i = 0; i < retries.size(); i++) {
+            RetryRule rule = retries.get(i);
+            if (!retryPolicy.matchesError(rule.errorEquals(), error, isTask)) {
+                continue;
+            }
+            ObjectNode rs = c.retryState().deepCopy();
+            ArrayNode used = rs.withArray("attempts");
+            while (used.size() <= i) {
+                used.add(0);
+            }
+            int made = used.get(i).asInt();
+            if (made >= rule.maxAttempts()) {
+                break;
+            }
+            used.set(i, used.numberNode(made + 1));
+            rs.put("retryCount", rs.path("retryCount").asInt(0) + 1);
+            long delay = retryPolicy.computeDelaySeconds(rule, made + 1);
+            return new Outcome.Defer(Instant.now().plusSeconds(delay), rs, new Outcome.ErrorInfo(error, cause));
+        }
+        for (CatchRule rule : catchRules(state)) {
+            if (retryPolicy.matchesError(rule.errorEquals(), error, isTask)) {
+                ObjectNode payload = Json.MAPPER.createObjectNode();
+                payload.put("Error", error);
+                payload.put("Cause", cause);
+                JsonNode merged = jsonPath.applyResultPath(rule.resultPath(), c.input(), payload);
+                return new Outcome.Next(rule.next(), merged, new Outcome.ErrorInfo(error, cause));
+            }
+        }
         return new Outcome.Fail(error, cause);
+    }
+
+    private static List<RetryRule> retryRules(AslState s) {
+        return switch (s) {
+            case TaskState t -> t.retry();
+            case ParallelState p -> p.retry();
+            case MapState m -> m.retry();
+            default -> List.of();
+        };
+    }
+
+    private static List<CatchRule> catchRules(AslState s) {
+        return switch (s) {
+            case TaskState t -> t.catchRules();
+            case ParallelState p -> p.catchRules();
+            case MapState m -> m.catchRules();
+            default -> List.of();
+        };
+    }
+
+    /**
+     * Durable Wait: the first visit parks the step until the wake-up time (no thread sleeps), the
+     * visit after that completes the state.
+     */
+    private Outcome wait(WaitState s, StepContext c) {
+        JsonNode in = jsonPath.applyInputPath(s.inputPath(), c.input(), c.aslContext());
+        if (!c.retryState().path("waited").asBoolean(false)) {
+            Instant wakeUp = wakeUpTime(s, in, c.aslContext());
+            if (wakeUp.isAfter(Instant.now())) {
+                ObjectNode rs = c.retryState().deepCopy();
+                rs.put("waited", true);
+                return new Outcome.Defer(wakeUp, rs, null);
+            }
+        }
+        return advance(s.end(), s.next(), jsonPath.applyOutputPath(s.outputPath(), in, c.aslContext()));
+    }
+
+    private Instant wakeUpTime(WaitState s, JsonNode in, AslContext ctx) {
+        if (s.seconds() != null) {
+            return Instant.now().plusSeconds(s.seconds());
+        }
+        if (s.secondsPath() != null) {
+            JsonNode n = jsonPath.evaluate(s.secondsPath(), in, ctx);
+            if (!n.isIntegralNumber() || n.asLong() < 0) {
+                throw new AslRuntimeException("States.Runtime", "Wait SecondsPath must resolve to a non-negative integer");
+            }
+            return Instant.now().plusSeconds(n.asLong());
+        }
+        String ts = s.timestamp();
+        if (ts == null) {
+            JsonNode n = jsonPath.evaluate(s.timestampPath(), in, ctx);
+            if (!n.isTextual()) {
+                throw new AslRuntimeException("States.Runtime", "Wait TimestampPath must resolve to a timestamp string");
+            }
+            ts = n.asText();
+        }
+        try {
+            return OffsetDateTime.parse(ts).toInstant();
+        } catch (DateTimeParseException e) {
+            throw new AslRuntimeException("States.Runtime", "Invalid Wait timestamp: " + ts);
+        }
     }
 
     private Outcome pass(PassState s, StepContext c) {
@@ -124,27 +242,42 @@ final class StateExecutor {
     }
 
     private Outcome task(TaskState s, StepContext c, LeaseExtender lease) {
-        AslContext ctx = c.aslContext();
+        boolean waitForToken = s.resource().endsWith(WAIT_FOR_TOKEN);
+        String token = waitForToken ? UUID.randomUUID().toString() : null;
+        AslContext ctx = c.aslContext().withTaskToken(token);
         JsonNode in = jsonPath.applyInputPath(s.inputPath(), c.input(), ctx);
         Duration timeout = taskTimeout(s, in, ctx);
         JsonNode effective = s.parameters() != null ? templates.evaluate(s.parameters(), in, ctx) : in;
         lease.extend(timeout);
+        if (waitForToken) {
+            tokens.register(token, c.jobId(), c.executionArn(), timeout);
+        }
+        String resource = waitForToken
+                ? s.resource().substring(0, s.resource().length() - WAIT_FOR_TOKEN.length())
+                : s.resource();
         InvocationResult result = invoke(new InvocationRequest(
-                c.executionArn(), s.name(), s.resource(), Json.write(effective), null, timeout), timeout);
+                c.executionArn(), s.name(), resource, Json.write(effective), token, timeout), timeout);
         return switch (result) {
-            case InvocationResult.Success ok -> finishTask(s, c, parseResult(ok.outputJson()));
+            case InvocationResult.Success ok -> finishTask(c, token, parseResult(ok.outputJson()));
             case InvocationResult.Failure f -> throw new AslRuntimeException(f.error(), f.cause());
-            case InvocationResult.WaitingForToken w ->
-                throw new AslRuntimeException("States.Runtime", "Task tokens are not supported yet");
+            case InvocationResult.WaitingForToken w -> new Outcome.AwaitToken(token);
         };
     }
 
-    /** Applies ResultSelector, ResultPath and OutputPath to a task result and advances. */
-    Outcome finishTask(TaskState s, StepContext c, JsonNode result) {
-        AslContext ctx = c.aslContext();
-        JsonNode selected = s.resultSelector() != null ? templates.evaluate(s.resultSelector(), result, ctx) : result;
-        JsonNode post = jsonPath.applyResultPath(s.resultPath(), c.input(), selected);
-        return advance(s.end(), s.next(), jsonPath.applyOutputPath(s.outputPath(), post, ctx));
+    /**
+     * Applies ResultSelector, ResultPath and OutputPath to a task result and advances. Also used to
+     * resume a task that was waiting for a token.
+     */
+    Outcome finishTask(StepContext c, String token, JsonNode result) {
+        try {
+            TaskState s = (TaskState) c.state();
+            AslContext ctx = c.aslContext().withTaskToken(token);
+            JsonNode selected = s.resultSelector() != null ? templates.evaluate(s.resultSelector(), result, ctx) : result;
+            JsonNode post = jsonPath.applyResultPath(s.resultPath(), c.input(), selected);
+            return advance(s.end(), s.next(), jsonPath.applyOutputPath(s.outputPath(), post, ctx));
+        } catch (AslRuntimeException e) {
+            return onError(c, e.getErrorCode(), e.getCauseMessage());
+        }
     }
 
     private Duration taskTimeout(TaskState s, JsonNode in, AslContext ctx) {
@@ -178,7 +311,7 @@ final class StateExecutor {
         }
     }
 
-    private static JsonNode parseResult(String outputJson) {
+    static JsonNode parseResult(String outputJson) {
         if (outputJson == null) {
             return Json.MAPPER.nullNode();
         }

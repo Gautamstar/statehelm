@@ -1,6 +1,8 @@
 package dev.statehelm.engine;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.statehelm.asl.RetryPolicy;
 import dev.statehelm.targets.TaskInvoker;
 import java.util.Optional;
 import java.util.UUID;
@@ -25,14 +27,16 @@ public final class ExecutionEngine implements AutoCloseable {
     private final EventWriter events;
     private final StepRepository steps;
     private final StepRunner runner;
+    private final StateExecutor executor;
+    private final TransitionService transitions;
 
     public ExecutionEngine(DataSource dataSource, TaskInvoker invoker, EngineConfig config) {
         this.jdbc = JdbcClient.create(dataSource);
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         this.events = new EventWriter(jdbc);
         this.steps = new StepRepository(jdbc);
-        StateExecutor executor = new StateExecutor(invoker, config);
-        TransitionService transitions = new TransitionService(jdbc, tx, steps, events);
+        this.executor = new StateExecutor(invoker, config, new TaskTokenRepository(jdbc), new RetryPolicy());
+        this.transitions = new TransitionService(jdbc, tx, steps, events);
         this.runner = new StepRunner(new StepClaimRepository(jdbc), steps, executor, transitions, config);
     }
 
@@ -96,6 +100,39 @@ public final class ExecutionEngine implements AutoCloseable {
         } catch (IllegalArgumentException e) {
             throw new EngineException("InvalidExecutionInput", e.getMessage());
         }
+    }
+
+    /** Completes a {@code .waitForTaskToken} task successfully with {@code outputJson}. */
+    public void sendTaskSuccess(String token, String outputJson) {
+        JsonNode result;
+        try {
+            result = Json.parse(outputJson);
+        } catch (IllegalArgumentException e) {
+            throw new EngineException("InvalidOutput", e.getMessage());
+        }
+        resolveToken(token, "SUCCEEDED", (c) -> executor.finishTask(c, token, result));
+    }
+
+    /** Fails a {@code .waitForTaskToken} task; Retry and Catch rules of the state still apply. */
+    public void sendTaskFailure(String token, String error, String cause) {
+        resolveToken(token, "FAILED", c -> executor.onError(c,
+                error == null || error.isBlank() ? "States.TaskFailed" : error, cause == null ? "" : cause));
+    }
+
+    private void resolveToken(String token, String newStatus, java.util.function.Function<StepContext, Outcome> outcome) {
+        tx.executeWithoutResult(status -> {
+            var found = jdbc.sql("SELECT step_job_id, status FROM task_tokens WHERE token = :t FOR UPDATE")
+                    .param("t", token).query((rs, n) -> new String[] {rs.getString(1), rs.getString(2)}).optional()
+                    .orElseThrow(() -> new EngineException("InvalidToken", "The provided task token is not valid"));
+            if (!"PENDING".equals(found[1])) {
+                throw new EngineException("TaskTimedOut", "The task token is no longer pending");
+            }
+            StepContext c = steps.load(UUID.fromString(found[0]), null)
+                    .filter(s -> "WAITING_TOKEN".equals(s.status()) && token.equals(s.retryState().path("token").asText(null)))
+                    .orElseThrow(() -> new EngineException("InvalidToken", "The provided task token is not valid"));
+            jdbc.sql("UPDATE task_tokens SET status = :s WHERE token = :t").param("s", newStatus).param("t", token).update();
+            transitions.applyInTx(c, outcome.apply(c));
+        });
     }
 
     /** Looks up the current status of an execution. */

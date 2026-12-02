@@ -33,7 +33,7 @@ final class TransitionService {
         tx.executeWithoutResult(status -> applyInTx(c, outcome));
     }
 
-    private void applyInTx(StepContext c, Outcome outcome) {
+    void applyInTx(StepContext c, Outcome outcome) {
         String execStatus = jdbc.sql("SELECT status FROM executions WHERE arn = :a FOR UPDATE")
                 .param("a", c.executionArn())
                 .query(String.class)
@@ -54,6 +54,8 @@ final class TransitionService {
             case Outcome.Next n -> next(c, n);
             case Outcome.End e -> end(c, e);
             case Outcome.Fail f -> fail(c, f.error(), f.cause());
+            case Outcome.Defer d -> defer(c, d);
+            case Outcome.AwaitToken t -> awaitToken(c, t);
             default -> throw new IllegalStateException("Unsupported outcome " + outcome);
         }
     }
@@ -79,6 +81,56 @@ final class TransitionService {
             failedEvent(c, error, cause);
         }
         finishExecution(c.executionArn(), "FAILED", null, error, cause);
+    }
+
+    /** Puts the step back to PENDING for later: a durable Wait or a Retry backoff. */
+    private void defer(StepContext c, Outcome.Defer d) {
+        ObjectNode rs = withEntered(c, d.retryState());
+        rs.remove("barrierId");
+        int rows = jdbc.sql("""
+                        UPDATE step_jobs
+                        SET status = 'PENDING', available_at = :at, lease_until = NULL, worker_id = NULL,
+                            retry_state = CAST(:rs AS jsonb), updated_at = NOW()
+                        WHERE id = :id AND status = :st AND attempt = :att
+                        """)
+                .param("at", java.sql.Timestamp.from(d.availableAt()))
+                .param("rs", Json.write(rs))
+                .param("id", c.jobId())
+                .param("st", c.status())
+                .param("att", c.attempt())
+                .update();
+        requireOwned(rows, c);
+        if (d.retried() != null) {
+            failedEvent(c, d.retried().error(), d.retried().cause());
+        }
+    }
+
+    /** Parks the step as WAITING_TOKEN until SendTaskSuccess or SendTaskFailure resolves the token. */
+    private void awaitToken(StepContext c, Outcome.AwaitToken t) {
+        ObjectNode rs = withEntered(c, c.retryState().deepCopy());
+        rs.put("token", t.token());
+        parkAsWaiting(c, rs);
+    }
+
+    private void parkAsWaiting(StepContext c, ObjectNode retryState) {
+        int rows = jdbc.sql("""
+                        UPDATE step_jobs
+                        SET status = 'WAITING_TOKEN', lease_until = NULL, worker_id = NULL,
+                            retry_state = CAST(:rs AS jsonb), updated_at = NOW()
+                        WHERE id = :id AND status = :st AND attempt = :att
+                        """)
+                .param("rs", Json.write(retryState))
+                .param("id", c.jobId())
+                .param("st", c.status())
+                .param("att", c.attempt())
+                .update();
+        requireOwned(rows, c);
+    }
+
+    private static ObjectNode withEntered(StepContext c, ObjectNode retryState) {
+        retryState.put("entered", true);
+        retryState.put("enteredAt", c.aslContext().state().enteredTime().toString());
+        return retryState;
     }
 
     private void finishExecution(String arn, String status, JsonNode output, String error, String cause) {
