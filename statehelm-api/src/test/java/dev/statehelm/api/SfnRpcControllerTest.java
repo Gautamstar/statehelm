@@ -75,9 +75,6 @@ class SfnRpcControllerTest {
         @Autowired
         private MockMvc mockMvc;
 
-        @Autowired
-        private ExecutionEventsSseController sseController;
-
         @ParameterizedTest
         @EnumSource(SfnAction.class)
         void all14ActionsRouteCleanlyInDevBypassMode(SfnAction action) throws Exception {
@@ -217,22 +214,12 @@ class SfnRpcControllerTest {
         }
 
         @Test
-        void executionEventsSseEndpointReturnsEventStreamAndRejectsInvalidArn() throws Exception {
+        void executionEventsSseEndpointRejectsInvalidArnAndReports503WithoutAStore() throws Exception {
             String arn = "arn:aws:states:us-east-1:000000000000:execution:OrderFlow:run-1";
 
-            MvcResult result = mockMvc.perform(get("/api/executions/{arn}/events", arn))
-                    .andExpect(status().isOk())
-                    .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
-                    .andReturn();
-
-            sseController.publishEvent(arn, "stateEntered", Map.of("state", "ValidateOrder"));
-
-            String body = result.getResponse().getContentAsString();
-            assertThat(body)
-                    .contains("event:connected")
-                    .contains("\"executionArn\":\"" + arn + "\"")
-                    .contains("event:stateEntered")
-                    .contains("\"state\":\"ValidateOrder\"");
+            mockMvc.perform(get("/api/executions/{arn}/events", arn))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.__type").value("ServiceUnavailable"));
 
             mockMvc.perform(get("/api/executions/{arn}/events", "arn:aws:states:us-east-1:000:execution:sm:e1")
                             .accept(MediaType.TEXT_EVENT_STREAM))
@@ -439,7 +426,7 @@ class SfnRpcControllerTest {
                     .andExpect(content().contentTypeCompatibleWith("application/x-amz-json-1.0"))
                     .andExpect(jsonPath("$.__type").value("MissingAuthenticationTokenException"));
 
-            // Signed SSE request with valid ARN -> 200 text/event-stream
+            // Signed SSE request with valid ARN passes auth and reaches the controller (503: no execution store here)
             SigV4Verifier.SigV4Request signedSse = SigV4TestSigner.signRequest(
                     "GET",
                     ssePath,
@@ -456,8 +443,8 @@ class SfnRpcControllerTest {
             signedSse.headers().forEach((name, values) -> values.forEach(v -> signedSseBuilder.header(name, v)));
 
             mockMvc.perform(signedSseBuilder)
-                    .andExpect(status().isOk())
-                    .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM));
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.__type").value("ServiceUnavailable"));
 
             // Signed SSE request with invalid ARN -> 400 InvalidArn
             String invalidSsePath = "/api/executions/arn:aws:states:us-east-1:000:execution:sm:e1/events";
