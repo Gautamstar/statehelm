@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Set;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
 import dev.statehelm.targets.SqsPort;
 import dev.statehelm.targets.SqsTaskInvoker;
@@ -38,21 +39,19 @@ public class StatehelmEngineConfig {
         return new SsrfGuard(allowPrivate);
     }
 
-    /** No AWS SDK adapter yet, so SQS tasks fail with a clear error until one is supplied. */
     @Bean
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
-    public SqsPort sqsPort() {
-        return (queueUrl, body) -> {
-            throw new UnsupportedOperationException("No SQS adapter configured");
-        };
-    }
-
-    @Bean
-    public TaskInvoker taskInvoker(SsrfGuard guard, SqsPort sqs, Environment env) {
+    public TaskInvoker taskInvoker(SsrfGuard guard, ObjectProvider<SqsPort> sqsPort, Environment env) {
         if (!env.getProperty("statehelm.demo.enabled", Boolean.class, false)) {
-            return new TaskInvokerRouter(new HttpTaskInvoker(guard), new SqsTaskInvoker(sqs));
+            return new TaskInvokerRouter(new HttpTaskInvoker(guard), new SqsTaskInvoker(sqsPort.getIfAvailable(StatehelmEngineConfig::noSqsAdapter)));
         }
         return demoInvoker(guard, env);
+    }
+
+    /** Used when statehelm.sqs.enabled is false: SQS tasks fail with a clear error. */
+    private static SqsPort noSqsAdapter() {
+        return (queueUrl, body) -> {
+            throw new UnsupportedOperationException("No SQS adapter configured (set statehelm.sqs.enabled=true)");
+        };
     }
 
     /**
