@@ -30,6 +30,7 @@ public final class ExecutionEngine implements AutoCloseable {
     private final LeaseReaper reaper;
     private final StateExecutor executor;
     private final TransitionService transitions;
+    private final TokenTimeoutSweeper tokenSweeper;
 
     public ExecutionEngine(DataSource dataSource, TaskInvoker invoker, EngineConfig config) {
         this.jdbc = JdbcClient.create(dataSource);
@@ -38,13 +39,19 @@ public final class ExecutionEngine implements AutoCloseable {
         this.steps = new StepRepository(jdbc);
         this.executor = new StateExecutor(invoker, config, new TaskTokenRepository(jdbc), new RetryPolicy());
         this.transitions = new TransitionService(jdbc, tx, steps, events, executor);
-        this.reaper = new LeaseReaper(jdbc, config);
+        this.tokenSweeper = new TokenTimeoutSweeper(jdbc, tx, steps, executor, transitions);
+        this.reaper = new LeaseReaper(jdbc, config, tokenSweeper);
         this.runner = new StepRunner(new StepClaimRepository(jdbc), steps, executor, transitions, config);
     }
 
     /** The lease reaper, for starting it or driving it manually in tests. */
     public LeaseReaper reaper() {
         return reaper;
+    }
+
+    /** Times out overdue task tokens once (the reaper does this on its schedule); returns how many timed out. */
+    public int sweepTokenTimeouts() {
+        return tokenSweeper.sweep();
     }
 
     /** Starts the step runner loop and the lease reaper. */
@@ -123,27 +130,54 @@ public final class ExecutionEngine implements AutoCloseable {
         } catch (IllegalArgumentException e) {
             throw new EngineException("InvalidOutput", e.getMessage());
         }
-        resolveToken(token, "SUCCEEDED", (c) -> executor.finishTask(c, token, result));
+        ObjectNode early = Json.MAPPER.createObjectNode();
+        early.put("token", token);
+        early.put("kind", "success");
+        early.set("output", result);
+        resolveToken(token, "SUCCEEDED", c -> executor.finishTask(c, token, result), early);
     }
 
-    /** Validates that the token still belongs to a waiting task; heartbeat deadlines are not enforced yet. */
+    /** Validates that the token is pending and its step is WAITING_TOKEN on it; heartbeat deadlines are not enforced yet. */
     public void sendTaskHeartbeat(String token) {
-        String status = jdbc.sql("SELECT status FROM task_tokens WHERE token = :t").param("t", token)
-                .query(String.class).optional()
+        var row = jdbc.sql("""
+                        SELECT t.status, j.status, j.retry_state->>'token'
+                        FROM task_tokens t JOIN step_jobs j ON j.id = t.step_job_id WHERE t.token = :t
+                        """)
+                .param("t", token)
+                .query((rs, n) -> new String[] {rs.getString(1), rs.getString(2), rs.getString(3)}).optional()
                 .orElseThrow(() -> new EngineException("InvalidToken", "The provided task token is not valid"));
-        if (!"PENDING".equals(status)) {
+        if (!"PENDING".equals(row[0])) {
             throw new EngineException("TaskTimedOut", "The task token is no longer pending");
+        }
+        if (!"WAITING_TOKEN".equals(row[1]) || !token.equals(row[2])) {
+            throw new EngineException("InvalidToken", "The provided task token is not valid");
         }
     }
 
     /** Fails a {@code .waitForTaskToken} task; Retry and Catch rules of the state still apply. */
     public void sendTaskFailure(String token, String error, String cause) {
-        resolveToken(token, "FAILED", c -> executor.onError(c,
-                error == null || error.isBlank() ? "States.TaskFailed" : error, cause == null ? "" : cause));
+        String err = error == null || error.isBlank() ? "States.TaskFailed" : error;
+        String why = cause == null ? "" : cause;
+        ObjectNode early = Json.MAPPER.createObjectNode();
+        early.put("token", token);
+        early.put("kind", "failure");
+        early.put("error", err);
+        early.put("cause", why);
+        resolveToken(token, "FAILED", c -> executor.onError(c, err, why), early);
     }
 
-    private void resolveToken(String token, String newStatus, java.util.function.Function<StepContext, Outcome> outcome) {
+    /**
+     * Resolves a token. When the step is still IN_FLIGHT (the callback beat the invoker's return) the
+     * result is recorded on the step and applied by {@code TransitionService.awaitToken} in the
+     * transaction that would otherwise park it. The execution row is locked first, like every writer.
+     */
+    private void resolveToken(String token, String newStatus, java.util.function.Function<StepContext, Outcome> outcome,
+            ObjectNode early) {
         tx.executeWithoutResult(status -> {
+            String arn = jdbc.sql("SELECT execution_arn FROM task_tokens WHERE token = :t").param("t", token)
+                    .query(String.class).optional()
+                    .orElseThrow(() -> new EngineException("InvalidToken", "The provided task token is not valid"));
+            jdbc.sql("SELECT status FROM executions WHERE arn = :a FOR UPDATE").param("a", arn).query(String.class).optional();
             var found = jdbc.sql("SELECT step_job_id, status FROM task_tokens WHERE token = :t FOR UPDATE")
                     .param("t", token).query((rs, n) -> new String[] {rs.getString(1), rs.getString(2)}).optional()
                     .orElseThrow(() -> new EngineException("InvalidToken", "The provided task token is not valid"));
@@ -151,11 +185,28 @@ public final class ExecutionEngine implements AutoCloseable {
                 throw new EngineException("TaskTimedOut", "The task token is no longer pending");
             }
             StepContext c = steps.load(UUID.fromString(found[0]), null)
-                    .filter(s -> "WAITING_TOKEN".equals(s.status()) && token.equals(s.retryState().path("token").asText(null)))
                     .orElseThrow(() -> new EngineException("InvalidToken", "The provided task token is not valid"));
-            jdbc.sql("UPDATE task_tokens SET status = :s WHERE token = :t").param("s", newStatus).param("t", token).update();
-            transitions.applyInTx(c, outcome.apply(c));
+            if ("WAITING_TOKEN".equals(c.status()) && token.equals(c.retryState().path("token").asText(null))) {
+                jdbc.sql("UPDATE task_tokens SET status = :s WHERE token = :t").param("s", newStatus).param("t", token).update();
+                transitions.applyInTx(c, outcome.apply(c));
+            } else if ("IN_FLIGHT".equals(c.status())) {
+                recordEarlyResult(c, token, early);
+            } else {
+                throw new EngineException("InvalidToken", "The provided task token is not valid");
+            }
         });
+    }
+
+    private void recordEarlyResult(StepContext c, String token, ObjectNode early) {
+        if (token.equals(c.retryState().path("earlyResult").path("token").asText(null))) {
+            throw new EngineException("TaskTimedOut", "The task token was already resolved");
+        }
+        jdbc.sql("""
+                        UPDATE step_jobs
+                        SET retry_state = jsonb_set(retry_state, '{earlyResult}', CAST(:e AS jsonb)), updated_at = NOW()
+                        WHERE id = :id AND status = 'IN_FLIGHT'
+                        """)
+                .param("e", Json.write(early)).param("id", c.jobId()).update();
     }
 
     /**

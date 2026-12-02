@@ -13,6 +13,7 @@ import java.util.UUID;
  * @param pollInterval sleep between polls when no step is due
  * @param defaultTaskTimeout task timeout when the state has no {@code TimeoutSeconds}
  * @param reaperInterval how often the lease reaper runs
+ * @param maxStepClaims claims of one step without progress after which it is a poison step and fails the execution
  */
 public record EngineConfig(
         String workerId,
@@ -21,7 +22,8 @@ public record EngineConfig(
         Duration lease,
         Duration pollInterval,
         Duration defaultTaskTimeout,
-        Duration reaperInterval) {
+        Duration reaperInterval,
+        int maxStepClaims) {
 
     /** Sensible defaults with a random worker id. */
     public static EngineConfig defaults() {
@@ -32,16 +34,22 @@ public record EngineConfig(
                 Duration.ofSeconds(30),
                 Duration.ofMillis(200),
                 Duration.ofSeconds(60),
-                Duration.ofSeconds(10));
+                Duration.ofSeconds(10),
+                10);
     }
 
     /** Copy with a different lease duration. */
     public EngineConfig withLease(Duration newLease) {
-        return new EngineConfig(workerId, batchSize, maxConcurrentSteps, newLease, pollInterval, defaultTaskTimeout, reaperInterval);
+        return new EngineConfig(workerId, batchSize, maxConcurrentSteps, newLease, pollInterval, defaultTaskTimeout, reaperInterval, maxStepClaims);
     }
 
     /** Copy with a different worker id. */
     public EngineConfig withWorkerId(String id) {
-        return new EngineConfig(id, batchSize, maxConcurrentSteps, lease, pollInterval, defaultTaskTimeout, reaperInterval);
+        return new EngineConfig(id, batchSize, maxConcurrentSteps, lease, pollInterval, defaultTaskTimeout, reaperInterval, maxStepClaims);
+    }
+
+    /** Copy with a different poison-step claim cap. */
+    public EngineConfig withMaxStepClaims(int max) {
+        return new EngineConfig(workerId, batchSize, maxConcurrentSteps, lease, pollInterval, defaultTaskTimeout, reaperInterval, max);
     }
 }

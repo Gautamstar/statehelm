@@ -103,7 +103,11 @@ public final class StepRunner implements AutoCloseable {
 
     private List<Future<?>> dispatch(int max) {
         List<Future<?>> futures = new ArrayList<>();
-        for (ClaimedStep claimed : claims.claim(config.workerId(), max, config.lease())) {
+        int claimable = Math.min(max, permits.availablePermits());
+        if (claimable <= 0) {
+            return futures;
+        }
+        for (ClaimedStep claimed : claims.claim(config.workerId(), claimable, config.lease())) {
             permits.acquireUninterruptibly();
             futures.add(virtualThreads.submit(() -> {
                 try {
@@ -116,6 +120,11 @@ public final class StepRunner implements AutoCloseable {
         return futures;
     }
 
+    /** True once the step was claimed more than the cap since it last made progress (see {@code baseAttempt}). */
+    private boolean isPoison(StepContext c) {
+        return c.attempt() - c.retryState().path("baseAttempt").asInt(0) > config.maxStepClaims();
+    }
+
     /** Runs one claimed step. Errors leave the step IN_FLIGHT so the lease reaper retries it. */
     void process(ClaimedStep claimed) {
         try {
@@ -124,6 +133,12 @@ public final class StepRunner implements AutoCloseable {
                 return;
             }
             StepContext c = loaded.get();
+            if (isPoison(c)) {
+                LOG.error("Step {} was claimed {} times without progress; failing the execution", c.jobId(), c.attempt());
+                transitions.apply(c, new Outcome.Fail("States.Runtime",
+                        "Step '" + c.stateName() + "' failed unexpectedly " + config.maxStepClaims() + " times"));
+                return;
+            }
             Outcome outcome = executor.execute(
                     c, extra -> steps.extendLease(c.jobId(), c.attempt(), config.lease().plus(extra)));
             transitions.apply(c, outcome);

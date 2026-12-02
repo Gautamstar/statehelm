@@ -27,6 +27,10 @@ public final class LeaseReaper implements AutoCloseable {
                 ORDER BY lease_until
                 LIMIT :batchSize
                 FOR UPDATE SKIP LOCKED
+            ),
+            superseded AS (
+                UPDATE task_tokens SET status = 'FAILED'
+                WHERE status = 'PENDING' AND step_job_id IN (SELECT id FROM expired)
             )
             UPDATE step_jobs s
             SET status = 'PENDING', lease_until = NULL, worker_id = NULL, available_at = NOW(), updated_at = NOW()
@@ -37,11 +41,17 @@ public final class LeaseReaper implements AutoCloseable {
 
     private final JdbcClient jdbc;
     private final EngineConfig config;
+    private final TokenTimeoutSweeper tokenSweeper;
     private ScheduledExecutorService scheduler;
 
     public LeaseReaper(JdbcClient jdbc, EngineConfig config) {
+        this(jdbc, config, null);
+    }
+
+    LeaseReaper(JdbcClient jdbc, EngineConfig config, TokenTimeoutSweeper tokenSweeper) {
         this.jdbc = jdbc;
         this.config = config;
+        this.tokenSweeper = tokenSweeper;
     }
 
     /** Reaps up to one batch of expired leases and returns the ids that went back to PENDING. */
@@ -63,6 +73,9 @@ public final class LeaseReaper implements AutoCloseable {
             List<UUID> reaped = reapOnce();
             if (!reaped.isEmpty()) {
                 LOG.warn("Reaped {} step(s) with expired leases", reaped.size());
+            }
+            if (tokenSweeper != null) {
+                tokenSweeper.sweep();
             }
         } catch (RuntimeException e) {
             LOG.warn("Lease reaper failed", e);

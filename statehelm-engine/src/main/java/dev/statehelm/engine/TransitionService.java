@@ -24,6 +24,7 @@ final class TransitionService {
     private final StepRepository steps;
     private final EventWriter events;
     private final StateExecutor executor;
+    private final TaskTokenRepository tokens;
 
     TransitionService(JdbcClient jdbc, TransactionTemplate tx, StepRepository steps, EventWriter events,
             StateExecutor executor) {
@@ -32,6 +33,7 @@ final class TransitionService {
         this.steps = steps;
         this.events = events;
         this.executor = executor;
+        this.tokens = new TaskTokenRepository(jdbc);
     }
 
     /** Applies {@code outcome} for step {@code c} in a single transaction. */
@@ -56,6 +58,10 @@ final class TransitionService {
             d.set("input", c.input());
             events.append(c.executionArn(), c.state().type() + "StateEntered", d);
         }
+        dispatch(c, outcome);
+    }
+
+    private void dispatch(StepContext c, Outcome outcome) {
         switch (outcome) {
             case Outcome.Next n -> next(c, n);
             case Outcome.End e -> end(c, e);
@@ -223,6 +229,7 @@ final class TransitionService {
     private void defer(StepContext c, Outcome.Defer d) {
         ObjectNode rs = withEntered(c, d.retryState());
         rs.remove("barrierId");
+        rs.put("baseAttempt", c.attempt()); // progress was made: the poison-step claim count restarts here
         int rows = jdbc.sql("""
                         UPDATE step_jobs
                         SET status = 'PENDING', available_at = :at, lease_until = NULL, worker_id = NULL,
@@ -236,6 +243,7 @@ final class TransitionService {
                 .param("att", c.attempt())
                 .update();
         requireOwned(rows, c);
+        tokens.supersede(c.jobId());
         if (d.retried() != null) {
             failedEvent(c, d.retried().error(), d.retried().cause());
         }
@@ -243,9 +251,31 @@ final class TransitionService {
 
     /** Parks the step as WAITING_TOKEN until SendTaskSuccess or SendTaskFailure resolves the token. */
     private void awaitToken(StepContext c, Outcome.AwaitToken t) {
+        JsonNode early = earlyResult(c, t.token());
+        if (early != null) {
+            boolean success = "success".equals(early.path("kind").asText());
+            jdbc.sql("UPDATE task_tokens SET status = :s WHERE token = :t")
+                    .param("s", success ? "SUCCEEDED" : "FAILED").param("t", t.token()).update();
+            dispatch(c, success
+                    ? executor.finishTask(c, t.token(), early.path("output"))
+                    : executor.onError(c, early.path("error").asText(), early.path("cause").asText()));
+            return;
+        }
         ObjectNode rs = withEntered(c, c.retryState().deepCopy());
         rs.put("token", t.token());
         parkAsWaiting(c, rs);
+    }
+
+    /** A callback that arrived while the step was still invoking its target, recorded by the engine. */
+    private JsonNode earlyResult(StepContext c, String token) {
+        String json = jdbc.sql("SELECT retry_state->'earlyResult' FROM step_jobs WHERE id = :id AND status = :st AND attempt = :att")
+                .param("id", c.jobId()).param("st", c.status()).param("att", c.attempt())
+                .query(String.class).optional().orElse(null);
+        if (json == null) {
+            return null;
+        }
+        JsonNode early = Json.parse(json);
+        return token.equals(early.path("token").asText(null)) ? early : null;
     }
 
     private void parkAsWaiting(StepContext c, ObjectNode retryState) {
@@ -317,6 +347,7 @@ final class TransitionService {
                 .param("att", c.attempt())
                 .update();
         requireOwned(rows, c);
+        tokens.supersede(c.jobId());
     }
 
     private static void requireOwned(int rows, StepContext c) {

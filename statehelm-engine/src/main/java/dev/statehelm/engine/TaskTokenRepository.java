@@ -25,4 +25,11 @@ final class TaskTokenRepository {
                 .param("s", (double) timeout.toSeconds())
                 .update();
     }
+
+    /** Marks every still-PENDING token of the step FAILED because the step moved on or is being run again. */
+    void supersede(UUID jobId) {
+        jdbc.sql("UPDATE task_tokens SET status = 'FAILED' WHERE step_job_id = :j AND status = 'PENDING'")
+                .param("j", jobId)
+                .update();
+    }
 }
