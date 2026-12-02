@@ -1,0 +1,36 @@
+# Demo deployment overlay.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build
+# Removes all host port mappings so Cloudflare Tunnel (cloudflared) is the only way in.
+
+services:
+  postgres:
+    ports: !reset []
+
+  prometheus:
+    ports: !reset []
+
+  app:
+    ports: !reset []
+    environment:
+      STATEHELM_DEMO_ENABLED: "true"
+      STATEHELM_BIND_ADDRESS: ${STATEHELM_BIND_ADDRESS:-0.0.0.0}
+      STATEHELM_AUTH_MODE: ${STATEHELM_AUTH_MODE:-SIGV4}
+      STATEHELM_TARGETS_ALLOW_PRIVATE_ADDRESSES: "false"
+      STATEHELM_SQS_ENABLED: "false"
+    deploy:
+      resources:
+        limits:
+          cpus: "${STATEHELM_APP_CPU_LIMIT:-1.0}"
+          memory: ${STATEHELM_APP_MEMORY_LIMIT:-512M}
+        reservations:
+          memory: ${STATEHELM_APP_MEMORY_RESERVATION:-256M}
+
+  cloudflared:
+    image: cloudflare/cloudflared:2025.2.1
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?TUNNEL_TOKEN must be set for demo deployment}
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
