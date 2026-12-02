@@ -27,6 +27,7 @@ public final class ExecutionEngine implements AutoCloseable {
     private final EventWriter events;
     private final StepRepository steps;
     private final StepRunner runner;
+    private final LeaseReaper reaper;
     private final StateExecutor executor;
     private final TransitionService transitions;
 
@@ -37,7 +38,19 @@ public final class ExecutionEngine implements AutoCloseable {
         this.steps = new StepRepository(jdbc);
         this.executor = new StateExecutor(invoker, config, new TaskTokenRepository(jdbc), new RetryPolicy());
         this.transitions = new TransitionService(jdbc, tx, steps, events);
+        this.reaper = new LeaseReaper(jdbc, config);
         this.runner = new StepRunner(new StepClaimRepository(jdbc), steps, executor, transitions, config);
+    }
+
+    /** The lease reaper, for starting it or driving it manually in tests. */
+    public LeaseReaper reaper() {
+        return reaper;
+    }
+
+    /** Starts the step runner loop and the lease reaper. */
+    public void start() {
+        runner.start();
+        reaper.start();
     }
 
     /** The step runner, for starting and stopping the loop or driving it manually in tests. */
@@ -142,6 +155,7 @@ public final class ExecutionEngine implements AutoCloseable {
 
     @Override
     public void close() {
+        reaper.close();
         runner.close();
     }
 }

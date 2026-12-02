@@ -39,8 +39,8 @@ final class StepRepository {
     }
 
     /**
-     * Loads a step job. When {@code expectedAttempt} is not null and the row has moved on to a later
-     * attempt (the lease was lost), returns empty so the caller drops the stale work.
+     * Loads a step job. When {@code expectedAttempt} is not null and the row is no longer IN_FLIGHT at
+     * that attempt (the lease was lost and the step reaped or re-claimed), returns empty so the caller drops the stale work.
      */
     Optional<StepContext> load(UUID jobId, Integer expectedAttempt) {
         Optional<Row> found = jdbc.sql(LOAD_SQL).param("id", jobId).query((rs, n) -> new Row(
@@ -62,7 +62,8 @@ final class StepRepository {
                 rs.getObject("revision_id", UUID.class),
                 rs.getString("sm_name"),
                 rs.getString("role_arn"))).optional();
-        if (found.isEmpty() || (expectedAttempt != null && found.get().attempt() != expectedAttempt)) {
+        if (found.isEmpty() || (expectedAttempt != null
+                && (found.get().attempt() != expectedAttempt || !"IN_FLIGHT".equals(found.get().status())))) {
             return Optional.empty();
         }
         return Optional.of(build(found.get()));
