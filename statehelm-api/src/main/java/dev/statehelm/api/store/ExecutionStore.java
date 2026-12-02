@@ -60,8 +60,8 @@ public class ExecutionStore {
         String smArn = Json.requiredText(body, "stateMachineArn");
         arns.requireStateMachineArn(smArn);
         StateMachineStore.Row sm = machines.find(smArn).orElseThrow(() -> StateMachineStore.doesNotExist(smArn));
-        if (sm.status().equals("DELETING")) {
-            throw StateMachineStore.doesNotExist(smArn);
+        if ("DELETING".equals(sm.status())) {
+            throw StateMachineStore.deleting(smArn);
         }
         if (requiredType != null && !sm.type().equals(requiredType)) {
             throw new AwsStepFunctionsException("StateMachineTypeNotSupported", 400,

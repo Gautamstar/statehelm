@@ -61,6 +61,19 @@ public class StateMachineStore {
     }
 
     private Instant insert(String arn, String name, String definition, String roleArn, String type) {
+        Optional<String> existingStatus = jdbc.sql("SELECT status FROM state_machines WHERE arn = :arn FOR UPDATE")
+                .param("arn", arn).query(String.class).optional();
+        if (existingStatus.isPresent()) {
+            if ("DELETING".equals(existingStatus.get())) {
+                if (hasRunningExecutions(arn)) {
+                    throw deleting(arn);
+                }
+                purgeLocked(arn);
+            } else {
+                throw AwsStepFunctionsException.stateMachineAlreadyExists(
+                        "State Machine Already Exists: '" + arn + "'");
+            }
+        }
         Timestamp now = jdbc.sql("""
                 INSERT INTO state_machines (arn, name, definition_json, role_arn, type)
                 VALUES (:arn, :name, :def::jsonb, :role, :type) RETURNING created_at
@@ -96,9 +109,10 @@ public class StateMachineStore {
         PageToken after = PageToken.decode(Json.optionalText(body, "nextToken"));
         var query = after == null
                 ? jdbc.sql("SELECT arn, name, type, created_at FROM state_machines "
-                        + "ORDER BY created_at, arn LIMIT :lim")
+                        + "WHERE status = 'ACTIVE' ORDER BY created_at, arn LIMIT :lim")
                 : jdbc.sql("SELECT arn, name, type, created_at FROM state_machines "
-                        + "WHERE (created_at, arn) > (:ts, :arn) ORDER BY created_at, arn LIMIT :lim")
+                        + "WHERE status = 'ACTIVE' AND (created_at, arn) > (:ts, :arn) "
+                        + "ORDER BY created_at, arn LIMIT :lim")
                         .param("ts", Timestamp.from(after.timestamp())).param("arn", after.arn());
         List<ObjectNode> items = query.param("lim", limit + 1).query((rs, i) -> {
             ObjectNode n = mapper.createObjectNode();
@@ -127,7 +141,10 @@ public class StateMachineStore {
     public JsonNode update(JsonNode body) {
         String arn = Json.requiredText(body, "stateMachineArn");
         arns.requireStateMachineArn(arn);
-        find(arn).orElseThrow(() -> doesNotExist(arn));
+        Row existing = find(arn).orElseThrow(() -> doesNotExist(arn));
+        if ("DELETING".equals(existing.status())) {
+            throw deleting(arn);
+        }
         String definition = Json.optionalText(body, "definition");
         String roleArn = Json.optionalText(body, "roleArn");
         if (definition == null && roleArn == null) {
@@ -145,6 +162,12 @@ public class StateMachineStore {
     }
 
     private Instant applyUpdate(String arn, String definition, String roleArn) {
+        String status = jdbc.sql("SELECT status FROM state_machines WHERE arn = :arn FOR UPDATE")
+                .param("arn", arn).query(String.class).optional()
+                .orElseThrow(() -> doesNotExist(arn));
+        if ("DELETING".equals(status)) {
+            throw deleting(arn);
+        }
         if (definition != null) {
             UUID revision = newRevision(arn, definition);
             jdbc.sql("UPDATE state_machines SET definition_json = :def::jsonb, current_revision_id = :rev "
@@ -158,22 +181,85 @@ public class StateMachineStore {
                 .param("arn", arn).query(Timestamp.class).single().toInstant();
     }
 
-    /** Deletes a state machine; one with execution history is only marked DELETING (rows are RESTRICTed). */
+    /**
+     * Deletes a state machine. Marks it {@code DELETING} first, then opportunistically purges it
+     * (and any other eligible {@code DELETING} machines) once no {@code RUNNING} executions remain.
+     */
     public JsonNode delete(JsonNode body) {
         String arn = Json.requiredText(body, "stateMachineArn");
         arns.requireStateMachineArn(arn);
-        tx.executeWithoutResult(s -> removeOrMark(arn));
+        tx.executeWithoutResult(s -> markDeleting(arn));
+        tryPurge(arn);
+        purgeDeleting();
         return mapper.createObjectNode();
     }
 
-    private void removeOrMark(String arn) {
-        boolean hasExecutions = jdbc.sql("SELECT EXISTS (SELECT 1 FROM executions WHERE state_machine_arn = :arn)")
+    private void markDeleting(String arn) {
+        jdbc.sql("UPDATE state_machines SET status = 'DELETING', updated_at = NOW() WHERE arn = :arn")
+                .param("arn", arn).update();
+    }
+
+    /** Opportunistically purges a single {@code DELETING} state machine if it has no {@code RUNNING} executions. */
+    public boolean tryPurge(String arn) {
+        Boolean purged = tx.execute(s -> {
+            Optional<String> locked = jdbc.sql("""
+                    SELECT sm.arn
+                    FROM state_machines sm
+                    WHERE sm.arn = :arn
+                      AND sm.status = 'DELETING'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM executions e
+                          WHERE e.state_machine_arn = sm.arn AND e.status = 'RUNNING'
+                      )
+                    FOR UPDATE OF sm SKIP LOCKED
+                    """).param("arn", arn).query(String.class).optional();
+            if (locked.isEmpty() || hasRunningExecutions(arn)) {
+                return false;
+            }
+            purgeLocked(arn);
+            return true;
+        });
+        return Boolean.TRUE.equals(purged);
+    }
+
+    /**
+     * Purges up to one batch of {@code DELETING} state machines that have no {@code RUNNING} executions,
+     * using {@code FOR UPDATE SKIP LOCKED} so concurrent replicas do not block each other.
+     */
+    public int purgeDeleting() {
+        Integer purged = tx.execute(s -> {
+            List<String> arnsToPurge = jdbc.sql("""
+                    SELECT sm.arn
+                    FROM state_machines sm
+                    WHERE sm.status = 'DELETING'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM executions e
+                          WHERE e.state_machine_arn = sm.arn AND e.status = 'RUNNING'
+                      )
+                    ORDER BY sm.updated_at, sm.arn
+                    LIMIT 100
+                    FOR UPDATE OF sm SKIP LOCKED
+                    """).query(String.class).list();
+            int count = 0;
+            for (String arn : arnsToPurge) {
+                if (!hasRunningExecutions(arn)) {
+                    purgeLocked(arn);
+                    count++;
+                }
+            }
+            return count;
+        });
+        return purged == null ? 0 : purged;
+    }
+
+    private boolean hasRunningExecutions(String arn) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM executions WHERE state_machine_arn = :arn AND status = 'RUNNING')")
                 .param("arn", arn).query(Boolean.class).single();
-        if (hasExecutions) {
-            jdbc.sql("UPDATE state_machines SET status = 'DELETING', updated_at = NOW() WHERE arn = :arn")
-                    .param("arn", arn).update();
-            return;
-        }
+    }
+
+    /** Deletes executions (cascading events, jobs, barriers, tokens), revisions, and the state machine row. */
+    private void purgeLocked(String arn) {
+        jdbc.sql("DELETE FROM executions WHERE state_machine_arn = :arn").param("arn", arn).update();
         jdbc.sql("UPDATE state_machines SET current_revision_id = NULL WHERE arn = :arn").param("arn", arn).update();
         jdbc.sql("DELETE FROM state_machine_revisions WHERE state_machine_arn = :arn").param("arn", arn).update();
         jdbc.sql("DELETE FROM state_machines WHERE arn = :arn").param("arn", arn).update();
@@ -192,6 +278,11 @@ public class StateMachineStore {
 
     public static AwsStepFunctionsException doesNotExist(String arn) {
         return AwsStepFunctionsException.stateMachineDoesNotExist("State Machine Does Not Exist: '" + arn + "'");
+    }
+
+    public static AwsStepFunctionsException deleting(String arn) {
+        return new AwsStepFunctionsException("StateMachineDeleting", 400,
+                "The specified state machine is being deleted: '" + arn + "'");
     }
 
     private void compileOrThrow(String definition) {

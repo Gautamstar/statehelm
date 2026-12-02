@@ -2,6 +2,7 @@ package dev.statehelm.api;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.statehelm.api.store.ArnSupport;
+import dev.statehelm.api.store.DeletingStateMachineFinalizer;
 import dev.statehelm.api.store.ExecutionStore;
 import dev.statehelm.api.store.StateMachineStore;
 import dev.statehelm.core.api.AslDefinitionCompiler;
@@ -30,15 +31,29 @@ public class StatehelmPersistenceAutoConfiguration {
     }
 
     @Bean
-    @ConditionalOnMissingBean(SfnRpcHandler.class)
-    public SfnRpcHandler postgresSfnRpcHandler(JdbcClient jdbc, PlatformTransactionManager txManager,
+    @ConditionalOnMissingBean(StateMachineStore.class)
+    public StateMachineStore stateMachineStore(JdbcClient jdbc, PlatformTransactionManager txManager,
                                                ObjectMapper mapper, ObjectProvider<AslDefinitionCompiler> compiler,
-                                               ObjectProvider<StatehelmAuthProperties> auth,
-                                               ExecutionCommands commands) {
+                                               ObjectProvider<StatehelmAuthProperties> auth) {
         StatehelmAuthProperties props = auth.getIfAvailable(StatehelmAuthProperties::defaults);
         ArnSupport arns = new ArnSupport(props.region(), ACCOUNT_ID);
-        StateMachineStore machines = new StateMachineStore(jdbc, new TransactionTemplate(txManager), mapper,
+        return new StateMachineStore(jdbc, new TransactionTemplate(txManager), mapper,
                 compiler.getIfAvailable(), arns);
+    }
+
+    @Bean(initMethod = "start", destroyMethod = "close")
+    @ConditionalOnMissingBean(DeletingStateMachineFinalizer.class)
+    public DeletingStateMachineFinalizer deletingStateMachineFinalizer(StateMachineStore machines) {
+        return new DeletingStateMachineFinalizer(machines);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(SfnRpcHandler.class)
+    public SfnRpcHandler postgresSfnRpcHandler(JdbcClient jdbc, ObjectMapper mapper,
+                                               ObjectProvider<StatehelmAuthProperties> auth,
+                                               StateMachineStore machines, ExecutionCommands commands) {
+        StatehelmAuthProperties props = auth.getIfAvailable(StatehelmAuthProperties::defaults);
+        ArnSupport arns = new ArnSupport(props.region(), ACCOUNT_ID);
         return new PostgresSfnRpcHandler(machines, new ExecutionStore(jdbc, mapper, arns, machines, commands));
     }
 }
