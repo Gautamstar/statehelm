@@ -1,1 +1,2 @@
 dev.statehelm.api.StatehelmApiAutoConfiguration
+dev.statehelm.api.StatehelmPersistenceAutoConfiguration
