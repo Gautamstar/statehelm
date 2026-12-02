@@ -1,0 +1,30 @@
+{
+  "vus": 32,
+  "duration_per_scenario": "30s",
+  "pass_only": {
+    "executions": 2244,
+    "transitions_per_sec": 374,
+    "e2e_ms": {
+      "avg": 429.8698752228164,
+      "med": 467,
+      "p(90)": 712,
+      "p(95)": 888,
+      "p(99)": 1082,
+      "max": 1102
+    }
+  },
+  "task": {
+    "executions": 2344,
+    "transitions_per_sec": 234.4,
+    "e2e_ms": {
+      "avg": 411.46117747440275,
+      "med": 453,
+      "p(90)": 653,
+      "p(95)": 659,
+      "p(99)": 675,
+      "max": 688
+    }
+  },
+  "failures": 0
+}
+./run.sh: line 14: 34650 Terminated: 15          python3 stub.py 18199

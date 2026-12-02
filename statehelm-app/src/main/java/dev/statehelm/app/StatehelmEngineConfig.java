@@ -20,8 +20,9 @@ import org.springframework.context.annotation.Configuration;
 public class StatehelmEngineConfig {
 
     @Bean
-    public SsrfGuard ssrfGuard() {
-        return new SsrfGuard();
+    public SsrfGuard ssrfGuard(
+            @org.springframework.beans.factory.annotation.Value("${statehelm.targets.allow-private-addresses:false}") boolean allowPrivate) {
+        return new SsrfGuard(allowPrivate);
     }
 
     /** No AWS SDK adapter yet, so SQS tasks fail with a clear error until one is supplied. */
@@ -39,8 +40,13 @@ public class StatehelmEngineConfig {
     }
 
     @Bean
-    public EngineConfig engineConfig() {
-        return EngineConfig.defaults();
+    public EngineConfig engineConfig(
+            @org.springframework.beans.factory.annotation.Value("${statehelm.engine.lease-seconds:30}") long leaseSeconds,
+            @org.springframework.beans.factory.annotation.Value("${statehelm.engine.reaper-interval-seconds:10}") long reaperSeconds) {
+        EngineConfig d = EngineConfig.defaults();
+        return new EngineConfig(d.workerId(), d.batchSize(), d.maxConcurrentSteps(),
+                java.time.Duration.ofSeconds(leaseSeconds), d.pollInterval(), d.defaultTaskTimeout(),
+                java.time.Duration.ofSeconds(reaperSeconds), d.maxStepClaims());
     }
 
     @Bean(initMethod = "start", destroyMethod = "close")
