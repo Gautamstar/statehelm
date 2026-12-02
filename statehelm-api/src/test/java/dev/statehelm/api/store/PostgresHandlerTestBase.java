@@ -28,6 +28,7 @@ abstract class PostgresHandlerTestBase {
 
     static DataSource dataSource;
     JdbcClient jdbc;
+    StateMachineStore machines;
     PostgresSfnRpcHandler handler;
 
     @BeforeAll
@@ -44,7 +45,7 @@ abstract class PostgresHandlerTestBase {
         jdbc = JdbcClient.create(dataSource);
         jdbc.sql("TRUNCATE executions, state_machine_revisions, state_machines CASCADE").update();
         ArnSupport arns = new ArnSupport("us-east-1", "123456789012");
-        StateMachineStore machines = new StateMachineStore(jdbc,
+        machines = new StateMachineStore(jdbc,
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource)), MAPPER,
                 new AslCompiler(MAPPER), arns);
         handler = new PostgresSfnRpcHandler(machines,

@@ -79,7 +79,6 @@ def test_start_execution_unknown_state_machine(client):
     assert_aws_error(exc_info, "StateMachineDoesNotExist")
 
 
-@pytest.mark.xfail(reason="StartSyncExecution not implemented yet")
 def test_start_sync_execution(client, created_state_machines):
     sm_arn = _create_sm(client, created_state_machines, sm_type="EXPRESS")
 

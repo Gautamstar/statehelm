@@ -1,7 +1,6 @@
 package dev.statehelm.app;
 
 import dev.statehelm.api.ExecutionCommands;
-import dev.statehelm.core.api.SfnAction;
 import dev.statehelm.core.error.AwsStepFunctionsException;
 import dev.statehelm.engine.EngineException;
 import dev.statehelm.engine.ExecutionEngine;
@@ -19,14 +18,30 @@ public class EngineExecutionCommands implements ExecutionCommands {
 
     @Override
     public Started startExecution(StartRequest request) {
-        var started = translate(() -> engine.startExecution(
-                request.stateMachineArn(), request.name(), request.inputJson()));
+        var started = begin(request);
         return new Started(started.executionArn(), started.startDate());
     }
 
+    /** Starts with the revision and ARN the API validated; the trace header has no column yet, so it is dropped. */
+    private ExecutionEngine.StartedExecution begin(StartRequest request) {
+        return translate(() -> engine.startExecution(request.stateMachineArn(), request.name(), request.inputJson(),
+                request.revisionId(), request.executionArn()));
+    }
+
+    /** Starts the execution, then waits on the calling (virtual) thread until it is terminal. */
     @Override
     public SyncResult startSyncExecution(StartRequest request) {
-        throw AwsStepFunctionsException.notImplemented(SfnAction.START_SYNC_EXECUTION);
+        var started = begin(request);
+        ExecutionEngine.ExecutionResult r = translate(() -> {
+            try {
+                return engine.awaitCompletion(started.executionArn());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while waiting for execution " + started.executionArn(), e);
+            }
+        });
+        return new SyncResult(r.executionArn(), r.stateMachineArn(), r.name(), r.startDate(), r.stopDate(),
+                r.status(), r.input(), r.output(), r.error(), r.cause());
     }
 
     @Override
