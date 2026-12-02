@@ -27,6 +27,7 @@ import dev.statehelm.core.error.AslRuntimeException;
 import dev.statehelm.targets.InvocationRequest;
 import dev.statehelm.targets.InvocationResult;
 import dev.statehelm.targets.TaskInvoker;
+import org.springframework.dao.DataAccessException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -88,6 +89,8 @@ final class StateExecutor {
             };
         } catch (AslRuntimeException e) {
             return onError(c, e.getErrorCode(), e.getCauseMessage());
+        } catch (DataAccessException e) {
+            throw e; // transient database trouble: leave the step IN_FLIGHT so the reaper retries it
         } catch (RuntimeException e) {
             return onError(c, "States.Runtime", String.valueOf(e.getMessage()));
         }
