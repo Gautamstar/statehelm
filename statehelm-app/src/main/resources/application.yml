@@ -30,3 +30,6 @@ statehelm:
     region: ${STATEHELM_REGION:us-east-1}
     service: states
     max-clock-skew-seconds: 300
+  sqs:
+    enabled: ${STATEHELM_SQS_ENABLED:false}
+    endpoint: ${STATEHELM_SQS_ENDPOINT:}
