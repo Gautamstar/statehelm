@@ -67,6 +67,31 @@ class SsrfGuardTest {
         assertThatCode(() -> strictGuard.validateAddress(addr)).doesNotThrowAnyException();
     }
 
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "198.18.0.1",
+                "198.19.255.254",
+                "192.0.0.8",
+                "192.0.2.1",
+                "198.51.100.7",
+                "203.0.113.9",
+                "2001:db8::1",
+                "2002:7f00:1::1",
+                "2002:a9fe:a9fe::1"
+            })
+    void rejectsReservedDocumentationAndSixToFourRanges(String literal) throws Exception {
+        InetAddress address = InetAddress.getByName(literal);
+        assertThatThrownBy(() -> strictGuard.validateAddress(address))
+                .isInstanceOf(SsrfBlockedException.class);
+    }
+
+    @Test
+    void allowsSixToFourEmbeddingPublicAddress() throws Exception {
+        assertThatCode(() -> strictGuard.validateAddress(InetAddress.getByName("2002:0808:0808::1")))
+                .doesNotThrowAnyException();
+    }
+
     @Test
     void rejectsRaw16ByteIpv4MappedIpv6Addresses() {
         byte[] mappedLoopback =

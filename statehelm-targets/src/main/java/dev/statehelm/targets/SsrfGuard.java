@@ -133,6 +133,19 @@ public final class SsrfGuard {
     private static boolean isBlockedIpv4(byte[] bytes, int offset) {
         int a = bytes[offset] & 0xFF;
         int b = bytes[offset + 1] & 0xFF;
+        int c = bytes[offset + 2] & 0xFF;
+        // 198.18.0.0/15 (benchmarking)
+        if (a == 198 && (b & 0xFE) == 18) {
+            return true;
+        }
+        // 192.0.0.0/24 (IETF protocol assignments) and 192.0.2.0/24 (TEST-NET-1)
+        if (a == 192 && b == 0 && (c == 0 || c == 2)) {
+            return true;
+        }
+        // 198.51.100.0/24 (TEST-NET-2) and 203.0.113.0/24 (TEST-NET-3)
+        if ((a == 198 && b == 51 && c == 100) || (a == 203 && b == 0 && c == 113)) {
+            return true;
+        }
         // 0.0.0.0/8 (unspecified / this network)
         if (a == 0) {
             return true;
@@ -185,6 +198,14 @@ public final class SsrfGuard {
         }
         int first = b[0] & 0xFF;
         int second = b[1] & 0xFF;
+        // Documentation range (2001:db8::/32)
+        if (first == 0x20 && second == 0x01 && b[2] == 0x0D && (b[3] & 0xFF) == 0xB8) {
+            return true;
+        }
+        // 6to4 (2002::/16) embedding an IPv4 address in bytes 2..5
+        if (first == 0x20 && second == 0x02 && isBlockedIpv4(b, 2)) {
+            return true;
+        }
         // Unique-local (fc00::/7)
         if ((first & 0xFE) == 0xFC) {
             return true;

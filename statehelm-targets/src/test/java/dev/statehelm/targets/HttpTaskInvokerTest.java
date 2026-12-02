@@ -1,7 +1,6 @@
 package dev.statehelm.targets;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,7 +9,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
-import java.net.http.HttpClient;
+import java.net.InetAddress;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.Executors;
@@ -342,16 +342,76 @@ class HttpTaskInvokerTest {
     }
 
     @Test
-    void rejectsHttpClientWithRedirectFollowingEnabled() {
-        HttpClient redirectingClient =
-                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.ALWAYS).build();
-        assertThatThrownBy(
-                        () ->
-                                new HttpTaskInvoker(
-                                        new SsrfGuard(true),
-                                        redirectingClient,
-                                        1024,
-                                        new ObjectMapper()))
-                .isInstanceOf(IllegalArgumentException.class);
+    void dnsRebindingToLoopbackIsBlockedAtConnectTimeWithoutConnecting() {
+        AtomicBoolean serverHit = new AtomicBoolean(false);
+        server.createContext(
+                "/rebind",
+                exchange -> {
+                    serverHit.set(true);
+                    exchange.sendResponseHeaders(200, -1);
+                    exchange.close();
+                });
+        AtomicInteger lookups = new AtomicInteger();
+        SsrfGuard rebindingGuard =
+                new SsrfGuard(
+                        false,
+                        host ->
+                                new InetAddress[] {
+                                    lookups.getAndIncrement() == 0
+                                            ? InetAddress.getByAddress(
+                                                    host, new byte[] {8, 8, 8, 8})
+                                            : InetAddress.getByAddress(
+                                                    host, new byte[] {127, 0, 0, 1})
+                                });
+
+        InvocationResult result =
+                new HttpTaskInvoker(rebindingGuard)
+                        .invoke(
+                                new InvocationRequest(
+                                        "arn:exec:1",
+                                        "Rebind",
+                                        "http://rebind.example:" + server.getAddress().getPort()
+                                                + "/rebind",
+                                        "{}",
+                                        null,
+                                        Duration.ofSeconds(5)));
+
+        assertThat(result).isInstanceOf(InvocationResult.Failure.class);
+        assertThat(((InvocationResult.Failure) result).cause()).contains("Blocked");
+        assertThat(lookups.get()).isGreaterThanOrEqualTo(2);
+        assertThat(serverHit.get()).isFalse();
+    }
+
+    @Test
+    void redirectToPrivateAddressIsNotFollowed() {
+        AtomicBoolean privateHit = new AtomicBoolean(false);
+        server.createContext(
+                "/private",
+                exchange -> {
+                    privateHit.set(true);
+                    exchange.sendResponseHeaders(200, -1);
+                    exchange.close();
+                });
+        server.createContext(
+                "/redir",
+                exchange -> {
+                    exchange.getResponseHeaders()
+                            .add("Location", "http://127.0.0.1:" + server.getAddress().getPort() + "/private");
+                    exchange.sendResponseHeaders(302, -1);
+                    exchange.close();
+                });
+
+        InvocationResult result =
+                localhostInvoker.invoke(
+                        new InvocationRequest(
+                                "arn:exec:1",
+                                "Redir",
+                                baseUrl + "/redir",
+                                "{}",
+                                null,
+                                Duration.ofSeconds(5)));
+
+        assertThat(result).isInstanceOf(InvocationResult.Failure.class);
+        assertThat(privateHit.get()).isFalse();
     }
 }
