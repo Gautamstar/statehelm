@@ -5,6 +5,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.statehelm.core.asl.MapState;
 import dev.statehelm.core.asl.ParallelState;
 import dev.statehelm.core.asl.TaskState;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import java.util.List;
+import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -20,12 +23,15 @@ final class TransitionService {
     private final TransactionTemplate tx;
     private final StepRepository steps;
     private final EventWriter events;
+    private final StateExecutor executor;
 
-    TransitionService(JdbcClient jdbc, TransactionTemplate tx, StepRepository steps, EventWriter events) {
+    TransitionService(JdbcClient jdbc, TransactionTemplate tx, StepRepository steps, EventWriter events,
+            StateExecutor executor) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.steps = steps;
         this.events = events;
+        this.executor = executor;
     }
 
     /** Applies {@code outcome} for step {@code c} in a single transaction. */
@@ -56,6 +62,7 @@ final class TransitionService {
             case Outcome.Fail f -> fail(c, f.error(), f.cause());
             case Outcome.Defer d -> defer(c, d);
             case Outcome.AwaitToken t -> awaitToken(c, t);
+            case Outcome.Fork f -> fork(c, f);
             default -> throw new IllegalStateException("Unsupported outcome " + outcome);
         }
     }
@@ -72,7 +79,11 @@ final class TransitionService {
     private void end(StepContext c, Outcome.End e) {
         markDone(c);
         exitedEvent(c, e.output());
-        finishExecution(c.executionArn(), "SUCCEEDED", e.output(), null, null);
+        if (c.barrierId() == null) {
+            finishExecution(c.executionArn(), "SUCCEEDED", e.output(), null, null);
+        } else {
+            completeBranch(c, e.output());
+        }
     }
 
     private void fail(StepContext c, String error, String cause) {
@@ -80,7 +91,132 @@ final class TransitionService {
         if (c.state() instanceof TaskState || c.state() instanceof ParallelState || c.state() instanceof MapState) {
             failedEvent(c, error, cause);
         }
-        finishExecution(c.executionArn(), "FAILED", null, error, cause);
+        if (c.barrierId() == null) {
+            finishExecution(c.executionArn(), "FAILED", null, error, cause);
+        } else {
+            failBranch(c, error, cause);
+        }
+    }
+
+    /** Starts the branches of a Parallel or Map state behind a new join barrier. */
+    private void fork(StepContext c, Outcome.Fork f) {
+        UUID barrier = UUID.randomUUID();
+        jdbc.sql("""
+                        INSERT INTO join_barriers (id, execution_arn, parent_state_name, next_state_name, remaining_count)
+                        VALUES (:id, :a, :p, :n, :r)
+                        """)
+                .param("id", barrier)
+                .param("a", c.executionArn())
+                .param("p", c.stateName())
+                .param("n", f.nextState())
+                .param("r", f.branches().size())
+                .update();
+        ObjectNode rs = withEntered(c, c.retryState().deepCopy());
+        rs.put("barrierId", barrier.toString());
+        parkAsWaiting(c, rs);
+        for (Outcome.BranchSpec b : f.branches()) {
+            boolean parked = f.maxConcurrency() > 0 && b.index() >= f.maxConcurrency();
+            steps.insertJob(c.executionArn(), barrier + ":" + b.index(), barrier, b.index(), b.startAt(), b.input(),
+                    b.contextJson(), parked ? "WAITING_TOKEN" : "PENDING", parked ? "{\"parked\":true}" : "{}");
+        }
+        if (f.branches().isEmpty()) {
+            finishBarrier(barrier, c.jobId(), Json.MAPPER.createArrayNode());
+        }
+    }
+
+    /**
+     * Records a finished branch. The row-locking decrement serializes finishers, so exactly one of
+     * them sees the counter reach zero and advances the parent state.
+     */
+    private void completeBranch(StepContext c, JsonNode output) {
+        jdbc.sql("""
+                        INSERT INTO join_barrier_results (barrier_id, branch_index, result_json)
+                        VALUES (:b, :i, CAST(:r AS jsonb)) ON CONFLICT DO NOTHING
+                        """)
+                .param("b", c.barrierId())
+                .param("i", c.branchIndex())
+                .param("r", Json.write(output))
+                .update();
+        Integer remaining = jdbc.sql("""
+                        UPDATE join_barriers SET remaining_count = remaining_count - 1
+                        WHERE id = :b AND status = 'OPEN' AND remaining_count > 0
+                        RETURNING remaining_count
+                        """)
+                .param("b", c.barrierId())
+                .query(Integer.class)
+                .optional()
+                .orElse(null);
+        if (remaining == null) {
+            return;
+        }
+        if (remaining == 0) {
+            UUID parent = findParent(c.executionArn(), c.barrierId());
+            ArrayNode results = Json.MAPPER.createArrayNode();
+            jdbc.sql("SELECT result_json::text FROM join_barrier_results WHERE barrier_id = :b ORDER BY branch_index")
+                    .param("b", c.barrierId()).query(String.class).list().forEach(r -> results.add(Json.parse(r)));
+            finishBarrier(c.barrierId(), parent, results);
+        } else {
+            promoteParked(c.barrierId());
+        }
+    }
+
+    /** Marks the barrier COMPLETED and advances the parent state with the collected results. */
+    private void finishBarrier(UUID barrier, UUID parentJobId, ArrayNode results) {
+        jdbc.sql("UPDATE join_barriers SET status = 'COMPLETED' WHERE id = :b").param("b", barrier).update();
+        StepContext parent = steps.load(parentJobId, null).orElseThrow();
+        applyInTx(parent, executor.finishFork(parent, results));
+    }
+
+    /** A branch failed for good: cancel its siblings and let the parent's Retry or Catch decide. */
+    private void failBranch(StepContext c, String error, String cause) {
+        int rows = jdbc.sql("UPDATE join_barriers SET status = 'FAILED' WHERE id = :b AND status = 'OPEN'")
+                .param("b", c.barrierId()).update();
+        if (rows == 0) {
+            return;
+        }
+        cancelBarrierJobs(c.barrierId());
+        StepContext parent = steps.load(findParent(c.executionArn(), c.barrierId()), null).orElseThrow();
+        applyInTx(parent, executor.onError(parent, error, cause));
+    }
+
+    /** Marks every unfinished job of the barrier (and of barriers nested below it) DONE. */
+    private void cancelBarrierJobs(UUID barrier) {
+        List<String> nested = jdbc.sql("""
+                        UPDATE step_jobs SET status = 'DONE', lease_until = NULL, updated_at = NOW()
+                        WHERE barrier_id = :b AND status <> 'DONE'
+                        RETURNING retry_state->>'barrierId'
+                        """)
+                .param("b", barrier)
+                .query((rs, n) -> rs.getString(1))
+                .list();
+        for (String id : nested) {
+            if (id != null) {
+                jdbc.sql("UPDATE join_barriers SET status = 'FAILED' WHERE id = :b AND status = 'OPEN'")
+                        .param("b", UUID.fromString(id)).update();
+                cancelBarrierJobs(UUID.fromString(id));
+            }
+        }
+    }
+
+    private UUID findParent(String executionArn, UUID barrier) {
+        return jdbc.sql("SELECT id FROM step_jobs WHERE execution_arn = :a AND retry_state->>'barrierId' = :b")
+                .param("a", executionArn)
+                .param("b", barrier.toString())
+                .query(UUID.class)
+                .single();
+    }
+
+    /** Releases the next Map item that was held back by MaxConcurrency. */
+    private void promoteParked(UUID barrier) {
+        jdbc.sql("""
+                        UPDATE step_jobs
+                        SET status = 'PENDING', retry_state = retry_state - 'parked', available_at = NOW(), updated_at = NOW()
+                        WHERE id = (SELECT id FROM step_jobs
+                                    WHERE barrier_id = :b AND status = 'WAITING_TOKEN' AND retry_state->>'parked' = 'true'
+                                    ORDER BY branch_index LIMIT 1 FOR UPDATE SKIP LOCKED)
+                        """)
+                .param("b", barrier)
+                .update();
     }
 
     /** Puts the step back to PENDING for later: a durable Wait or a Retry backoff. */

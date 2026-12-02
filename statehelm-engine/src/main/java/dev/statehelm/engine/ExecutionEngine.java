@@ -37,7 +37,7 @@ public final class ExecutionEngine implements AutoCloseable {
         this.events = new EventWriter(jdbc);
         this.steps = new StepRepository(jdbc);
         this.executor = new StateExecutor(invoker, config, new TaskTokenRepository(jdbc), new RetryPolicy());
-        this.transitions = new TransitionService(jdbc, tx, steps, events);
+        this.transitions = new TransitionService(jdbc, tx, steps, events, executor);
         this.reaper = new LeaseReaper(jdbc, config);
         this.runner = new StepRunner(new StepClaimRepository(jdbc), steps, executor, transitions, config);
     }

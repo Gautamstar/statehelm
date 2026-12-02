@@ -20,6 +20,7 @@ import dev.statehelm.core.asl.ChoiceRule;
 import dev.statehelm.core.asl.ChoiceState;
 import dev.statehelm.core.asl.FailState;
 import dev.statehelm.core.asl.PassState;
+import dev.statehelm.core.asl.PathSpec;
 import dev.statehelm.core.asl.SucceedState;
 import dev.statehelm.core.asl.TaskState;
 import dev.statehelm.core.error.AslRuntimeException;
@@ -30,6 +31,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
@@ -79,6 +81,8 @@ final class StateExecutor {
                 case FailState s -> fail(s, c);
                 case ChoiceState s -> choice(s, c);
                 case WaitState s -> wait(s, c);
+                case ParallelState s -> parallel(s, c);
+                case MapState s -> map(s, c);
                 case TaskState s -> task(s, c, lease);
                 default -> throw new AslRuntimeException("States.Runtime", "Unsupported state type " + c.state().type());
             };
@@ -144,6 +148,91 @@ final class StateExecutor {
             case MapState m -> m.catchRules();
             default -> List.of();
         };
+    }
+
+    /** Parallel: every branch gets the effective input and starts at its own StartAt. */
+    private Outcome parallel(ParallelState s, StepContext c) {
+        AslContext ctx = c.aslContext();
+        JsonNode in = jsonPath.applyInputPath(s.inputPath(), c.input(), ctx);
+        JsonNode effective = s.parameters() != null ? templates.evaluate(s.parameters(), in, ctx) : in;
+        List<Outcome.BranchSpec> branches = new ArrayList<>();
+        for (int i = 0; i < s.branches().size(); i++) {
+            ObjectNode branchCtx = childContext(c, i);
+            branches.add(new Outcome.BranchSpec(i, s.branches().get(i).startAt(), effective.deepCopy(), branchCtx));
+        }
+        return new Outcome.Fork(branches, 0, s.end() ? null : s.next());
+    }
+
+    /** Inline Map: one branch per item of ItemsPath, started at the iterator's StartAt. */
+    private Outcome map(MapState s, StepContext c) {
+        AslContext ctx = c.aslContext();
+        JsonNode in = jsonPath.applyInputPath(s.inputPath(), c.input(), ctx);
+        String itemsPath = s.itemsPath() == null ? "$" : s.itemsPath();
+        JsonNode items = jsonPath.evaluate(itemsPath, in, ctx);
+        if (!items.isArray()) {
+            throw new AslRuntimeException("States.Runtime", "Map ItemsPath '" + itemsPath + "' must resolve to a JSON array");
+        }
+        JsonNode template = s.itemSelector() != null ? s.itemSelector() : s.parameters();
+        List<Outcome.BranchSpec> branches = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            JsonNode item = items.get(i);
+            JsonNode input = template != null
+                    ? templates.evaluate(template, in, ctx.withMapItem(i, item))
+                    : item.deepCopy();
+            ObjectNode branchCtx = childContext(c, i);
+            ObjectNode mapItem = branchCtx.putObject("mapItem");
+            mapItem.put("index", i);
+            mapItem.set("value", item.deepCopy());
+            branches.add(new Outcome.BranchSpec(i, s.iterator().startAt(), input, branchCtx));
+        }
+        int max = s.maxConcurrency() == null ? 0 : s.maxConcurrency();
+        return new Outcome.Fork(branches, max, s.end() ? null : s.next());
+    }
+
+    /** Context stored with a branch's step jobs: the parent's context plus one more path entry. */
+    private static ObjectNode childContext(StepContext c, int branchIndex) {
+        ObjectNode ctx = c.contextJson().deepCopy();
+        ObjectNode entry = ctx.withArray("path").addObject();
+        entry.put("state", c.stateName());
+        entry.put("branch", branchIndex);
+        return ctx;
+    }
+
+    /**
+     * Called by the last branch to finish: turns the ordered branch results into the state's output
+     * with ResultSelector, ResultPath and OutputPath.
+     */
+    Outcome finishFork(StepContext c, ArrayNode results) {
+        try {
+            AslContext ctx = c.aslContext();
+            JsonNode selector;
+            PathSpec resultPath;
+            PathSpec outputPath;
+            boolean end;
+            String next;
+            switch (c.state()) {
+                case ParallelState p -> {
+                    selector = p.resultSelector();
+                    resultPath = p.resultPath();
+                    outputPath = p.outputPath();
+                    end = p.end();
+                    next = p.next();
+                }
+                case MapState m -> {
+                    selector = m.resultSelector();
+                    resultPath = m.resultPath();
+                    outputPath = m.outputPath();
+                    end = m.end();
+                    next = m.next();
+                }
+                default -> throw new IllegalStateException("Not a fork state: " + c.state().name());
+            }
+            JsonNode selected = selector != null ? templates.evaluate(selector, results, ctx) : results;
+            JsonNode post = jsonPath.applyResultPath(resultPath, c.input(), selected);
+            return advance(end, next, jsonPath.applyOutputPath(outputPath, post, ctx));
+        } catch (AslRuntimeException e) {
+            return onError(c, e.getErrorCode(), e.getCauseMessage());
+        }
     }
 
     /**
