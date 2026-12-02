@@ -32,8 +32,7 @@ public class SfnRpcController {
      */
     @PostMapping(
             path = "/",
-            consumes = AwsJsonProtocol.MEDIA_TYPE_VALUE,
-            produces = AwsJsonProtocol.MEDIA_TYPE_VALUE
+            consumes = AwsJsonProtocol.MEDIA_TYPE_VALUE
     )
     public ResponseEntity<byte[]> invokeRpc(
             HttpServletRequest servletRequest,

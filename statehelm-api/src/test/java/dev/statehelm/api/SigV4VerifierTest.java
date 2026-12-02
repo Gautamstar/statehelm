@@ -71,6 +71,7 @@ class SigV4VerifierTest {
 
         Map<String, List<String>> headers = new LinkedHashMap<>();
         headers.put("Host", List.of("localhost:8080"));
+        headers.put("Content-Type", List.of("application/x-amz-json-1.0"));
         headers.put("Date", List.of(rfc1123Date));
         headers.put("X-Amz-Target", List.of("AWSStepFunctions.ListStateMachines"));
 
@@ -88,6 +89,60 @@ class SigV4VerifierTest {
         );
 
         assertThatCode(() -> verifier.verify(signed)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void validGetSseSignatureSucceedsWithoutRpcHeaders() {
+        Map<String, List<String>> headers = new LinkedHashMap<>();
+        headers.put("Host", List.of("localhost:8080"));
+
+        SigV4Verifier.SigV4Request signed = SigV4TestSigner.signRequest(
+                "GET",
+                "/api/executions/arn:aws:states:us-east-1:000000000000:execution:sm:e1/events",
+                null,
+                headers,
+                new byte[0],
+                ACCESS_KEY,
+                SECRET_KEY,
+                REGION,
+                SERVICE,
+                FIXED_NOW
+        );
+
+        assertThatCode(() -> verifier.verify(signed)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void rpcPostMissingSignedTargetOrContentTypeFailsWithInvalidSignatureException() {
+        byte[] body = "{}".getBytes(StandardCharsets.UTF_8);
+
+        // Signed without X-Amz-Target, then X-Amz-Target added unsigned
+        Map<String, List<String>> noTargetSigned = new LinkedHashMap<>();
+        noTargetSigned.put("Host", List.of("localhost:8080"));
+        noTargetSigned.put("Content-Type", List.of("application/x-amz-json-1.0"));
+        SigV4Verifier.SigV4Request signedWithoutTarget = SigV4TestSigner.signRequest(
+                "POST", "/", null, noTargetSigned, body, ACCESS_KEY, SECRET_KEY, REGION, SERVICE, FIXED_NOW
+        );
+        Map<String, List<String>> withUnsignedTarget = new LinkedHashMap<>(signedWithoutTarget.headers());
+        withUnsignedTarget.put("x-amz-target", List.of("AWSStepFunctions.ListStateMachines"));
+        SigV4Verifier.SigV4Request unsignedTargetRequest = new SigV4Verifier.SigV4Request(
+                "POST", "/", null, withUnsignedTarget, body
+        );
+        assertAwsError(() -> verifier.verify(unsignedTargetRequest), 403, "InvalidSignatureException");
+
+        // Signed without Content-Type, then Content-Type added unsigned
+        Map<String, List<String>> noContentTypeSigned = new LinkedHashMap<>();
+        noContentTypeSigned.put("Host", List.of("localhost:8080"));
+        noContentTypeSigned.put("X-Amz-Target", List.of("AWSStepFunctions.ListStateMachines"));
+        SigV4Verifier.SigV4Request signedWithoutContentType = SigV4TestSigner.signRequest(
+                "POST", "/", null, noContentTypeSigned, body, ACCESS_KEY, SECRET_KEY, REGION, SERVICE, FIXED_NOW
+        );
+        Map<String, List<String>> withUnsignedContentType = new LinkedHashMap<>(signedWithoutContentType.headers());
+        withUnsignedContentType.put("content-type", List.of("application/x-amz-json-1.0"));
+        SigV4Verifier.SigV4Request unsignedContentTypeRequest = new SigV4Verifier.SigV4Request(
+                "POST", "/", null, withUnsignedContentType, body
+        );
+        assertAwsError(() -> verifier.verify(unsignedContentTypeRequest), 403, "InvalidSignatureException");
     }
 
     @Test
@@ -187,7 +242,7 @@ class SigV4VerifierTest {
     }
 
     @Test
-    void missingAuthorizationHeaderFailsWithMissingAuthenticationTokenException() {
+    void missingOrMalformedAuthorizationHeaderFailsWithMissingAuthenticationTokenException() {
         SigV4Verifier.SigV4Request unsigned = new SigV4Verifier.SigV4Request(
                 "POST",
                 "/",
@@ -195,8 +250,21 @@ class SigV4VerifierTest {
                 defaultHeaders(),
                 "{}".getBytes(StandardCharsets.UTF_8)
         );
-
         assertAwsError(() -> verifier.verify(unsigned), 403, "MissingAuthenticationTokenException");
+
+        Map<String, List<String>> bearerHeaders = defaultHeaders();
+        bearerHeaders.put("Authorization", List.of("Bearer not-sigv4"));
+        SigV4Verifier.SigV4Request bearerRequest = new SigV4Verifier.SigV4Request(
+                "POST", "/", null, bearerHeaders, "{}".getBytes(StandardCharsets.UTF_8)
+        );
+        assertAwsError(() -> verifier.verify(bearerRequest), 403, "MissingAuthenticationTokenException");
+
+        Map<String, List<String>> incompleteHeaders = defaultHeaders();
+        incompleteHeaders.put("Authorization", List.of("AWS4-HMAC-SHA256 Credential=AKIA/20261201/us-east-1/states/aws4_request"));
+        SigV4Verifier.SigV4Request incompleteRequest = new SigV4Verifier.SigV4Request(
+                "POST", "/", null, incompleteHeaders, "{}".getBytes(StandardCharsets.UTF_8)
+        );
+        assertAwsError(() -> verifier.verify(incompleteRequest), 403, "MissingAuthenticationTokenException");
     }
 
     @Test

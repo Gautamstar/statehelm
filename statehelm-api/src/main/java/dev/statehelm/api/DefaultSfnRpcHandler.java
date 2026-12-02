@@ -6,16 +6,12 @@ import dev.statehelm.core.api.SfnAction;
 import dev.statehelm.core.api.SfnRpcHandler;
 import dev.statehelm.core.error.AwsStepFunctionsException;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.stereotype.Component;
 
 /**
  * Fallback M1 {@link SfnRpcHandler} active until the durable {@code statehelm-engine} implementation is wired.
  * Validates ASL definitions when {@link AslDefinitionCompiler} is present on the classpath and otherwise reports
  * {@code NotImplementedException}.
  */
-@Component
-@ConditionalOnMissingBean(value = SfnRpcHandler.class, ignored = DefaultSfnRpcHandler.class)
 public class DefaultSfnRpcHandler implements SfnRpcHandler {
 
     private final ObjectProvider<AslDefinitionCompiler> aslCompilerProvider;

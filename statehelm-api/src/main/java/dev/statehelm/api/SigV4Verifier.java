@@ -81,11 +81,10 @@ public class SigV4Verifier {
          * Looks up the first value of a header case-insensitively, or {@code null} if absent.
          */
         public String firstHeader(String name) {
-            List<String> values = headers.get(name.toLowerCase(Locale.ROOT));
-            return (values == null || values.isEmpty()) ? null : values.getFirst();
+            return SigV4Verifier.firstHeader(headers, name);
         }
 
-        private static Map<String, List<String>> normalizeHeaderMap(Map<String, List<String>> rawHeaders) {
+        static Map<String, List<String>> normalizeHeaderMap(Map<String, List<String>> rawHeaders) {
             if (rawHeaders == null || rawHeaders.isEmpty()) {
                 return Map.of();
             }
@@ -106,13 +105,49 @@ public class SigV4Verifier {
     }
 
     /**
+     * Pre-authenticated header context produced by {@link #verifyHeaders} prior to reading the request body.
+     */
+    record VerifiedPreamble(
+            String method,
+            String rawPath,
+            String rawQueryString,
+            Map<String, List<String>> headers,
+            ParsedAuthorization auth,
+            String secretAccessKey,
+            RequestTimestamp timestamp
+    ) {
+    }
+
+    /**
      * Verifies the AWS SigV4 signature on {@code request}, throwing {@link AwsStepFunctionsException}
      * if missing, unrecognized, expired/future-skewed, or cryptographically invalid.
      */
     public void verify(SigV4Request request) {
         Objects.requireNonNull(request, "request must not be null");
+        VerifiedPreamble preamble = verifyHeaders(
+                request.method(),
+                request.rawPath(),
+                request.rawQueryString(),
+                request.headers()
+        );
+        verifyPayloadAndSignature(preamble, request.body);
+    }
 
-        String authHeader = request.firstHeader(AUTHORIZATION_HEADER);
+    /**
+     * Phase 1 (pre-body): Validates the {@code Authorization} header, credential scope, access key ID,
+     * clock skew, and required signed headers BEFORE reading any bytes from the request body stream.
+     */
+    VerifiedPreamble verifyHeaders(
+            String method,
+            String rawPath,
+            String rawQueryString,
+            Map<String, List<String>> rawHeaders
+    ) {
+        Objects.requireNonNull(method, "method must not be null");
+        String normalizedPath = (rawPath == null || rawPath.isEmpty()) ? "/" : rawPath;
+        Map<String, List<String>> headers = SigV4Request.normalizeHeaderMap(rawHeaders);
+
+        String authHeader = firstHeader(headers, AUTHORIZATION_HEADER);
         if (authHeader == null || authHeader.isBlank()) {
             throw AwsStepFunctionsException.missingAuthenticationToken("Missing Authorization header");
         }
@@ -126,20 +161,46 @@ public class SigV4Verifier {
         }
 
         validateScope(auth);
-        RequestTimestamp timestamp = resolveAndValidateTimestamp(request, auth.dateStamp());
-        validateSignedHeadersList(request, auth.signedHeaders());
+        RequestTimestamp timestamp = resolveAndValidateTimestamp(headers, auth.dateStamp());
+        validateSignedHeadersList(method, normalizedPath, headers, auth.signedHeaders());
 
-        String payloadHash = sha256Hex(request.body);
-        validateContentSha256Header(request, payloadHash);
+        return new VerifiedPreamble(
+                method,
+                normalizedPath,
+                rawQueryString,
+                headers,
+                auth,
+                secretAccessKey,
+                timestamp
+        );
+    }
 
-        String canonicalRequest = buildCanonicalRequest(request, auth.signedHeaders(), payloadHash);
+    /**
+     * Phase 2 (post-body): Computes the SHA-256 payload digest and verifies the cryptographic HMAC-SHA256 signature.
+     */
+    void verifyPayloadAndSignature(VerifiedPreamble preamble, byte[] body) {
+        Objects.requireNonNull(preamble, "preamble must not be null");
+        byte[] safeBody = body == null ? new byte[0] : body;
+
+        String payloadHash = sha256Hex(safeBody);
+        validateContentSha256Header(preamble.headers(), payloadHash);
+
+        ParsedAuthorization auth = preamble.auth();
+        String canonicalRequest = buildCanonicalRequest(
+                preamble.method(),
+                preamble.rawPath(),
+                preamble.rawQueryString(),
+                preamble.headers(),
+                auth.signedHeaders(),
+                payloadHash
+        );
         String credentialScope = auth.dateStamp() + "/" + auth.region() + "/" + auth.service() + "/" + TERMINATOR;
         String stringToSign = ALGORITHM + "\n"
-                + timestamp.amzFormatted() + "\n"
+                + preamble.timestamp().amzFormatted() + "\n"
                 + credentialScope + "\n"
                 + sha256Hex(canonicalRequest.getBytes(StandardCharsets.UTF_8));
 
-        byte[] signingKey = deriveSigningKey(secretAccessKey, auth.dateStamp(), auth.region(), auth.service());
+        byte[] signingKey = deriveSigningKey(preamble.secretAccessKey(), auth.dateStamp(), auth.region(), auth.service());
         byte[] expectedMac = hmacSha256(signingKey, stringToSign);
 
         if (!MessageDigest.isEqual(expectedMac, auth.signatureBytes())) {
@@ -147,6 +208,11 @@ public class SigV4Verifier {
                     "The request signature we calculated does not match the signature you provided"
             );
         }
+    }
+
+    private static String firstHeader(Map<String, List<String>> headers, String name) {
+        List<String> values = headers.get(name.toLowerCase(Locale.ROOT));
+        return (values == null || values.isEmpty()) ? null : values.getFirst();
     }
 
     private String lookupSecretKey(String accessKeyId) {
@@ -173,8 +239,8 @@ public class SigV4Verifier {
         }
     }
 
-    private RequestTimestamp resolveAndValidateTimestamp(SigV4Request request, String credentialDateStamp) {
-        String amzDate = request.firstHeader(X_AMZ_DATE_HEADER);
+    private RequestTimestamp resolveAndValidateTimestamp(Map<String, List<String>> headers, String credentialDateStamp) {
+        String amzDate = firstHeader(headers, X_AMZ_DATE_HEADER);
         Instant parsedInstant;
         String amzFormatted;
 
@@ -182,7 +248,7 @@ public class SigV4Verifier {
             parsedInstant = parseAmzDate(amzDate.trim());
             amzFormatted = amzDate.trim();
         } else {
-            String dateHeader = request.firstHeader(DATE_HEADER);
+            String dateHeader = firstHeader(headers, DATE_HEADER);
             if (dateHeader == null || dateHeader.isBlank()) {
                 throw AwsStepFunctionsException.invalidSignature("Missing X-Amz-Date or Date header");
             }
@@ -219,26 +285,52 @@ public class SigV4Verifier {
         }
     }
 
-    private static void validateSignedHeadersList(SigV4Request request, List<String> signedHeaders) {
+    private static void validateSignedHeadersList(
+            String method,
+            String rawPath,
+            Map<String, List<String>> headers,
+            List<String> signedHeaders
+    ) {
         if (!signedHeaders.contains("host")) {
             throw AwsStepFunctionsException.invalidSignature("SignedHeaders must include 'host'");
         }
-        if (request.firstHeader(X_AMZ_DATE_HEADER) != null && !signedHeaders.contains("x-amz-date")) {
-            throw AwsStepFunctionsException.invalidSignature("SignedHeaders must include 'x-amz-date' when present");
+        if (firstHeader(headers, X_AMZ_DATE_HEADER) != null) {
+            if (!signedHeaders.contains("x-amz-date")) {
+                throw AwsStepFunctionsException.invalidSignature("SignedHeaders must include 'x-amz-date' when present");
+            }
+        } else if (firstHeader(headers, DATE_HEADER) != null && !signedHeaders.contains("date")) {
+            throw AwsStepFunctionsException.invalidSignature("SignedHeaders must include 'date' when used for signing");
         }
+
+        boolean isRpcPost = "POST".equalsIgnoreCase(method.trim()) && !rawPath.startsWith("/api/");
+        if (isRpcPost) {
+            if (!signedHeaders.contains("x-amz-target")) {
+                throw AwsStepFunctionsException.invalidSignature(
+                        "SignedHeaders must include 'x-amz-target' for Step Functions RPC requests"
+                );
+            }
+            if (!signedHeaders.contains("content-type")) {
+                throw AwsStepFunctionsException.invalidSignature(
+                        "SignedHeaders must include 'content-type' for Step Functions RPC requests"
+                );
+            }
+        } else if (firstHeader(headers, AwsJsonProtocol.TARGET_HEADER) != null && !signedHeaders.contains("x-amz-target")) {
+            throw AwsStepFunctionsException.invalidSignature("SignedHeaders must include 'x-amz-target' when present");
+        }
+
         for (int i = 0; i < signedHeaders.size(); i++) {
             String header = signedHeaders.get(i);
             if (i > 0 && signedHeaders.get(i - 1).compareTo(header) >= 0) {
                 throw AwsStepFunctionsException.invalidSignature("SignedHeaders must be sorted and unique");
             }
-            if (!request.headers().containsKey(header)) {
+            if (!headers.containsKey(header)) {
                 throw AwsStepFunctionsException.invalidSignature("Missing signed header in request: " + header);
             }
         }
     }
 
-    private static void validateContentSha256Header(SigV4Request request, String computedPayloadHash) {
-        String headerHash = request.firstHeader(X_AMZ_CONTENT_SHA256_HEADER);
+    private static void validateContentSha256Header(Map<String, List<String>> headers, String computedPayloadHash) {
+        String headerHash = firstHeader(headers, X_AMZ_CONTENT_SHA256_HEADER);
         if (headerHash == null || headerHash.isBlank()) {
             return;
         }
@@ -250,13 +342,31 @@ public class SigV4Verifier {
     }
 
     static String buildCanonicalRequest(SigV4Request request, List<String> signedHeaders, String payloadHash) {
-        String method = request.method().trim().toUpperCase(Locale.ROOT);
-        String canonicalUri = canonicalizeUri(request.rawPath());
-        String canonicalQuery = canonicalizeQueryString(request.rawQueryString());
-        String canonicalHeaders = canonicalizeHeaders(request.headers(), signedHeaders);
+        return buildCanonicalRequest(
+                request.method(),
+                request.rawPath(),
+                request.rawQueryString(),
+                request.headers(),
+                signedHeaders,
+                payloadHash
+        );
+    }
+
+    static String buildCanonicalRequest(
+            String method,
+            String rawPath,
+            String rawQueryString,
+            Map<String, List<String>> headers,
+            List<String> signedHeaders,
+            String payloadHash
+    ) {
+        String upperMethod = method.trim().toUpperCase(Locale.ROOT);
+        String canonicalUri = canonicalizeUri(rawPath);
+        String canonicalQuery = canonicalizeQueryString(rawQueryString);
+        String canonicalHeaders = canonicalizeHeaders(headers, signedHeaders);
         String signedHeadersLine = String.join(";", signedHeaders);
 
-        return method + "\n"
+        return upperMethod + "\n"
                 + canonicalUri + "\n"
                 + canonicalQuery + "\n"
                 + canonicalHeaders + "\n"
@@ -397,7 +507,7 @@ public class SigV4Verifier {
         if (!trimmed.startsWith(ALGORITHM)
                 || trimmed.length() <= ALGORITHM.length()
                 || !Character.isWhitespace(trimmed.charAt(ALGORITHM.length()))) {
-            throw AwsStepFunctionsException.invalidSignature("Unsupported or malformed Authorization scheme");
+            throw AwsStepFunctionsException.missingAuthenticationToken("Unsupported or malformed Authorization scheme");
         }
 
         String paramsPart = trimmed.substring(ALGORITHM.length()).trim();
@@ -407,12 +517,12 @@ public class SigV4Verifier {
             String item = part.trim();
             int eq = item.indexOf('=');
             if (eq <= 0 || eq == item.length() - 1) {
-                throw AwsStepFunctionsException.invalidSignature("Malformed Authorization header parameter");
+                throw AwsStepFunctionsException.missingAuthenticationToken("Malformed Authorization header parameter");
             }
             String key = item.substring(0, eq).trim();
             String val = item.substring(eq + 1).trim();
             if (params.put(key, val) != null) {
-                throw AwsStepFunctionsException.invalidSignature("Duplicate Authorization parameter: " + key);
+                throw AwsStepFunctionsException.missingAuthenticationToken("Duplicate Authorization parameter: " + key);
             }
         }
 
@@ -420,13 +530,13 @@ public class SigV4Verifier {
         String signedHeadersStr = params.get("SignedHeaders");
         String signatureHex = params.get("Signature");
         if (credential == null || signedHeadersStr == null || signatureHex == null || params.size() != 3) {
-            throw AwsStepFunctionsException.invalidSignature(
+            throw AwsStepFunctionsException.missingAuthenticationToken(
                     "Authorization header must contain Credential, SignedHeaders, and Signature"
             );
         }
 
         String[] scopeParts = credential.split("/", -1);
-        if (scopeParts.length != 5 || scopeParts[0].isEmpty() || scopeParts[1].length() != 8) {
+        if (scopeParts.length != 5 || scopeParts[0].isEmpty() || !isEightAsciiDigits(scopeParts[1])) {
             throw AwsStepFunctionsException.invalidSignature("Malformed Credential scope in Authorization header");
         }
 
@@ -449,6 +559,19 @@ public class SigV4Verifier {
                 List.copyOf(signedHeaders),
                 signatureBytes
         );
+    }
+
+    private static boolean isEightAsciiDigits(String value) {
+        if (value == null || value.length() != 8) {
+            return false;
+        }
+        for (int i = 0; i < 8; i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static byte[] decodeHexSignature(String signatureHex) {
@@ -492,10 +615,10 @@ public class SigV4Verifier {
     private record QueryParam(String name, String value) {
     }
 
-    private record RequestTimestamp(Instant instant, String amzFormatted) {
+    record RequestTimestamp(Instant instant, String amzFormatted) {
     }
 
-    private record ParsedAuthorization(
+    record ParsedAuthorization(
             String accessKeyId,
             String dateStamp,
             String region,

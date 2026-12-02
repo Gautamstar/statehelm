@@ -20,7 +20,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class BoundedCachedBodyRequestWrapper extends HttpServletRequestWrapper {
 
-    public static final int DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024;
+    public static final int DEFAULT_MAX_BODY_BYTES = 1_048_576;
     private static final int BUFFER_SIZE = 8192;
 
     private final byte[] cachedBody;
@@ -93,7 +93,7 @@ public final class BoundedCachedBodyRequestWrapper extends HttpServletRequestWra
         return output.toByteArray();
     }
 
-    private static AwsStepFunctionsException payloadTooLarge(int maxBodyBytes) {
+    static AwsStepFunctionsException payloadTooLarge(int maxBodyBytes) {
         return new AwsStepFunctionsException(
                 "ValidationException",
                 413,
