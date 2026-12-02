@@ -1,0 +1,51 @@
+{
+  "name": "11_task_retry_then_succeed",
+  "description": "Task failing twice then succeeding on attempt 3 with Retry policy and $$.State.RetryCount",
+  "kind": "execution",
+  "definition": {
+    "StartAt": "FlakyStep",
+    "States": {
+      "FlakyStep": {
+        "Type": "Task",
+        "Resource": "mock://flaky",
+        "Parameters": {
+          "value.$": "$.value",
+          "retryCount.$": "$$.State.RetryCount"
+        },
+        "Retry": [
+          {
+            "ErrorEquals": ["TransientError"],
+            "IntervalSeconds": 2,
+            "MaxAttempts": 3,
+            "BackoffRate": 2.0,
+            "MaxDelaySeconds": 5,
+            "JitterStrategy": "FULL"
+          }
+        ],
+        "End": true
+      }
+    }
+  },
+  "cases": [
+    {
+      "caseName": "retries twice and succeeds on third attempt with RetryCount=2",
+      "input": {
+        "value": "accepted"
+      },
+      "mockTasks": {
+        "mock://flaky": {
+          "attempts": [
+            { "error": "TransientError", "cause": "timeout 1" },
+            { "error": "TransientError", "cause": "timeout 2" },
+            { "echoInput": true }
+          ]
+        }
+      },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": {
+        "value": "accepted",
+        "retryCount": 2
+      }
+    }
+  ]
+}

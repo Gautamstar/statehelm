@@ -1,0 +1,94 @@
+{
+  "name": "12_task_catch_and_error_output",
+  "description": "Task exhausting Retry and routing to Catch preserving raw input via ResultPath",
+  "kind": "execution",
+  "definition": {
+    "StartAt": "RiskyCall",
+    "States": {
+      "RiskyCall": {
+        "Type": "Task",
+        "Resource": "mock://risky",
+        "Retry": [
+          {
+            "ErrorEquals": ["TransientError"],
+            "IntervalSeconds": 1,
+            "MaxAttempts": 1,
+            "BackoffRate": 1.0
+          }
+        ],
+        "Catch": [
+          {
+            "ErrorEquals": ["BusinessError"],
+            "ResultPath": "$.errorInfo",
+            "Next": "HandleBusiness"
+          },
+          {
+            "ErrorEquals": ["States.ALL"],
+            "ResultPath": "$.catchAll",
+            "Next": "HandleFallback"
+          }
+        ],
+        "End": true
+      },
+      "HandleBusiness": {
+        "Type": "Pass",
+        "Parameters": {
+          "handledBy": "BusinessHandler",
+          "orderId.$": "$.orderId",
+          "error.$": "$.errorInfo.Error",
+          "cause.$": "$.errorInfo.Cause"
+        },
+        "End": true
+      },
+      "HandleFallback": {
+        "Type": "Pass",
+        "Parameters": {
+          "handledBy": "FallbackHandler",
+          "orderId.$": "$.orderId",
+          "error.$": "$.catchAll.Error",
+          "cause.$": "$.catchAll.Cause"
+        },
+        "End": true
+      }
+    }
+  },
+  "cases": [
+    {
+      "caseName": "catches specific BusinessError without retrying",
+      "input": { "orderId": "ord-1" },
+      "mockTasks": {
+        "mock://risky": {
+          "attempts": [
+            { "error": "BusinessError", "cause": "bad SKU" }
+          ]
+        }
+      },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": {
+        "handledBy": "BusinessHandler",
+        "orderId": "ord-1",
+        "error": "BusinessError",
+        "cause": "bad SKU"
+      }
+    },
+    {
+      "caseName": "exhausts retry on TransientError then falls into States.ALL Catch",
+      "input": { "orderId": "ord-2" },
+      "mockTasks": {
+        "mock://risky": {
+          "attempts": [
+            { "error": "TransientError", "cause": "downstream 503 attempt 1" },
+            { "error": "TransientError", "cause": "downstream 503 attempt 2" }
+          ]
+        }
+      },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": {
+        "handledBy": "FallbackHandler",
+        "orderId": "ord-2",
+        "error": "TransientError",
+        "cause": "downstream 503 attempt 2"
+      }
+    }
+  ]
+}

@@ -1,0 +1,75 @@
+{
+  "name": "07_choice_compound_and_type_checks",
+  "description": "Choice state with And, Or, Not, IsPresent, IsNull, IsString, IsNumeric, IsBoolean, IsTimestamp, TimestampGreaterThan",
+  "kind": "execution",
+  "definition": {
+    "StartAt": "EvaluateRules",
+    "States": {
+      "EvaluateRules": {
+        "Type": "Choice",
+        "Choices": [
+          {
+            "And": [
+              { "Variable": "$.flag", "IsPresent": true },
+              { "Variable": "$.flag", "IsBoolean": true },
+              { "Variable": "$.flag", "BooleanEquals": true },
+              {
+                "Not": {
+                  "Variable": "$.deletedAt",
+                  "IsPresent": true
+                }
+              }
+            ],
+            "Next": "ActiveBoolean"
+          },
+          {
+            "Or": [
+              { "Variable": "$.note", "IsNull": true },
+              { "Variable": "$.score", "IsNumeric": true }
+            ],
+            "Next": "NullOrNumeric"
+          },
+          {
+            "And": [
+              { "Variable": "$.createdAt", "IsTimestamp": true },
+              { "Variable": "$.createdAt", "TimestampGreaterThan": "2026-01-01T00:00:00Z" },
+              { "Variable": "$.label", "IsString": true }
+            ],
+            "Next": "RecentLabeledEvent"
+          }
+        ],
+        "Default": "Fallback"
+      },
+      "ActiveBoolean": { "Type": "Pass", "Result": { "matched": "ActiveBoolean" }, "End": true },
+      "NullOrNumeric": { "Type": "Pass", "Result": { "matched": "NullOrNumeric" }, "End": true },
+      "RecentLabeledEvent": { "Type": "Pass", "Result": { "matched": "RecentLabeledEvent" }, "End": true },
+      "Fallback": { "Type": "Pass", "Result": { "matched": "Fallback" }, "End": true }
+    }
+  },
+  "cases": [
+    {
+      "caseName": "matches And + Not IsPresent + IsBoolean",
+      "input": { "flag": true },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": { "matched": "ActiveBoolean" }
+    },
+    {
+      "caseName": "matches Or + IsNull",
+      "input": { "flag": false, "note": null },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": { "matched": "NullOrNumeric" }
+    },
+    {
+      "caseName": "matches IsTimestamp + TimestampGreaterThan + IsString",
+      "input": { "createdAt": "2026-06-15T10:30:00Z", "label": "prod" },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": { "matched": "RecentLabeledEvent" }
+    },
+    {
+      "caseName": "misses all rules when timestamp is older and types mismatch",
+      "input": { "createdAt": "2025-12-31T23:59:59Z", "label": 123, "score": "not-a-number" },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": { "matched": "Fallback" }
+    }
+  ]
+}

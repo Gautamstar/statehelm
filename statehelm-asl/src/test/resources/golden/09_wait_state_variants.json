@@ -1,0 +1,79 @@
+{
+  "name": "09_wait_state_variants",
+  "description": "Wait state supporting Seconds, SecondsPath, Timestamp, TimestampPath and InputPath/OutputPath",
+  "kind": "execution",
+  "definition": {
+    "StartAt": "Dispatch",
+    "States": {
+      "Dispatch": {
+        "Type": "Choice",
+        "Choices": [
+          { "Variable": "$.mode", "StringEquals": "seconds", "Next": "WaitSeconds" },
+          { "Variable": "$.mode", "StringEquals": "secondsPath", "Next": "WaitSecondsPath" },
+          { "Variable": "$.mode", "StringEquals": "timestamp", "Next": "WaitTimestamp" }
+        ],
+        "Default": "WaitTimestampPath"
+      },
+      "WaitSeconds": {
+        "Type": "Wait",
+        "Seconds": 15,
+        "InputPath": "$.payload",
+        "OutputPath": "$.inner",
+        "End": true
+      },
+      "WaitSecondsPath": {
+        "Type": "Wait",
+        "SecondsPath": "$.delaySec",
+        "End": true
+      },
+      "WaitTimestamp": {
+        "Type": "Wait",
+        "Timestamp": "2026-12-01T18:00:00Z",
+        "End": true
+      },
+      "WaitTimestampPath": {
+        "Type": "Wait",
+        "TimestampPath": "$.resumeAt",
+        "End": true
+      }
+    }
+  },
+  "cases": [
+    {
+      "caseName": "static Seconds wait with InputPath and OutputPath",
+      "input": { "mode": "seconds", "payload": { "inner": { "ok": true }, "drop": 1 } },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": { "ok": true },
+      "expectedWaits": [
+        { "stateName": "WaitSeconds", "type": "SECONDS", "seconds": 15 }
+      ]
+    },
+    {
+      "caseName": "dynamic SecondsPath wait",
+      "input": { "mode": "secondsPath", "delaySec": 42 },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": { "mode": "secondsPath", "delaySec": 42 },
+      "expectedWaits": [
+        { "stateName": "WaitSecondsPath", "type": "SECONDS", "seconds": 42 }
+      ]
+    },
+    {
+      "caseName": "static Timestamp wait",
+      "input": { "mode": "timestamp" },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": { "mode": "timestamp" },
+      "expectedWaits": [
+        { "stateName": "WaitTimestamp", "type": "TIMESTAMP", "timestamp": "2026-12-01T18:00:00Z" }
+      ]
+    },
+    {
+      "caseName": "dynamic TimestampPath wait",
+      "input": { "mode": "timestampPath", "resumeAt": "2026-12-02T09:30:00Z" },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": { "mode": "timestampPath", "resumeAt": "2026-12-02T09:30:00Z" },
+      "expectedWaits": [
+        { "stateName": "WaitTimestampPath", "type": "TIMESTAMP", "timestamp": "2026-12-02T09:30:00Z" }
+      ]
+    }
+  ]
+}

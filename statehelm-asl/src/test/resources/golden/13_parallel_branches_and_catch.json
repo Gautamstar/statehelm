@@ -1,0 +1,97 @@
+{
+  "name": "13_parallel_branches_and_catch",
+  "description": "Parallel state joining ordered branch outputs with ResultSelector/ResultPath and Catch fallback",
+  "kind": "execution",
+  "definition": {
+    "StartAt": "FanOut",
+    "States": {
+      "FanOut": {
+        "Type": "Parallel",
+        "Branches": [
+          {
+            "StartAt": "BranchA",
+            "States": {
+              "BranchA": {
+                "Type": "Task",
+                "Resource": "mock://branch-a",
+                "End": true
+              }
+            }
+          },
+          {
+            "StartAt": "BranchB",
+            "States": {
+              "BranchB": {
+                "Type": "Pass",
+                "Parameters": {
+                  "b.$": "States.MathAdd($.x, 100)"
+                },
+                "End": true
+              }
+            }
+          }
+        ],
+        "ResultSelector": {
+          "fromA.$": "$[0].a",
+          "fromB.$": "$[1].b"
+        },
+        "ResultPath": "$.summary",
+        "Catch": [
+          {
+            "ErrorEquals": ["States.ALL"],
+            "ResultPath": "$.parallelError",
+            "Next": "Recover"
+          }
+        ],
+        "End": true
+      },
+      "Recover": {
+        "Type": "Pass",
+        "Parameters": {
+          "recovered": true,
+          "x.$": "$.x",
+          "err.$": "$.parallelError.Error"
+        },
+        "End": true
+      }
+    }
+  },
+  "cases": [
+    {
+      "caseName": "joins ordered branch outputs and transforms via ResultSelector and ResultPath",
+      "input": { "x": 7 },
+      "mockTasks": {
+        "mock://branch-a": {
+          "attempts": [
+            { "output": { "a": "alpha-ok" } }
+          ]
+        }
+      },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": {
+        "x": 7,
+        "summary": {
+          "fromA": "alpha-ok",
+          "fromB": 107
+        }
+      }
+    },
+    {
+      "caseName": "routes branch failure through Parallel Catch rule",
+      "input": { "x": 9 },
+      "mockTasks": {
+        "mock://branch-a": {
+          "attempts": [
+            { "error": "BranchFailure", "cause": "branch A crashed" }
+          ]
+        }
+      },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": {
+        "recovered": true,
+        "x": 9,
+        "err": "BranchFailure"
+      }
+    }
+  ]
+}
