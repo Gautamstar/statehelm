@@ -126,6 +126,16 @@ public final class ExecutionEngine implements AutoCloseable {
         resolveToken(token, "SUCCEEDED", (c) -> executor.finishTask(c, token, result));
     }
 
+    /** Validates that the token still belongs to a waiting task; heartbeat deadlines are not enforced yet. */
+    public void sendTaskHeartbeat(String token) {
+        String status = jdbc.sql("SELECT status FROM task_tokens WHERE token = :t").param("t", token)
+                .query(String.class).optional()
+                .orElseThrow(() -> new EngineException("InvalidToken", "The provided task token is not valid"));
+        if (!"PENDING".equals(status)) {
+            throw new EngineException("TaskTimedOut", "The task token is no longer pending");
+        }
+    }
+
     /** Fails a {@code .waitForTaskToken} task; Retry and Catch rules of the state still apply. */
     public void sendTaskFailure(String token, String error, String cause) {
         resolveToken(token, "FAILED", c -> executor.onError(c,
@@ -145,6 +155,42 @@ public final class ExecutionEngine implements AutoCloseable {
                     .orElseThrow(() -> new EngineException("InvalidToken", "The provided task token is not valid"));
             jdbc.sql("UPDATE task_tokens SET status = :s WHERE token = :t").param("s", newStatus).param("t", token).update();
             transitions.applyInTx(c, outcome.apply(c));
+        });
+    }
+
+    /**
+     * Aborts a RUNNING execution: marks it ABORTED, writes {@code ExecutionAborted} and cancels every
+     * unfinished step and open barrier. A no-op for an execution that already finished.
+     *
+     * @return the stop time
+     * @throws EngineException {@code ExecutionDoesNotExist}
+     */
+    public java.time.Instant stopExecution(String executionArn, String error, String cause) {
+        return tx.execute(status -> {
+            String current = jdbc.sql("SELECT status FROM executions WHERE arn = :a FOR UPDATE")
+                    .param("a", executionArn).query(String.class).optional()
+                    .orElseThrow(() -> new EngineException("ExecutionDoesNotExist", "Execution does not exist: " + executionArn));
+            if (!"RUNNING".equals(current)) {
+                return jdbc.sql("SELECT stopped_at FROM executions WHERE arn = :a")
+                        .param("a", executionArn).query((rs, n) -> rs.getTimestamp(1).toInstant()).single();
+            }
+            java.time.Instant stopped = jdbc.sql("""
+                            UPDATE executions SET status = 'ABORTED', error = :e, cause = :c, stopped_at = NOW()
+                            WHERE arn = :a RETURNING stopped_at
+                            """)
+                    .param("e", error).param("c", cause).param("a", executionArn)
+                    .query((rs, n) -> rs.getTimestamp(1).toInstant()).single();
+            jdbc.sql("UPDATE step_jobs SET status = 'DONE', lease_until = NULL, updated_at = NOW() WHERE execution_arn = :a AND status <> 'DONE'")
+                    .param("a", executionArn).update();
+            jdbc.sql("UPDATE join_barriers SET status = 'FAILED' WHERE execution_arn = :a AND status = 'OPEN'")
+                    .param("a", executionArn).update();
+            jdbc.sql("UPDATE task_tokens SET status = 'FAILED' WHERE status = 'PENDING' AND step_job_id IN (SELECT id FROM step_jobs WHERE execution_arn = :a)")
+                    .param("a", executionArn).update();
+            ObjectNode d = Json.MAPPER.createObjectNode();
+            d.put("error", error);
+            d.put("cause", cause);
+            events.append(executionArn, "ExecutionAborted", d);
+            return stopped;
         });
     }
 

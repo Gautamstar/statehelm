@@ -134,10 +134,13 @@ def test_update_state_machine(client, created_state_machines):
     assert "HelloUpdated" in desc["definition"]
 
 
-def test_update_state_machine_invalid_definition(client):
+def test_update_state_machine_invalid_definition(client, created_state_machines):
+    # Uses an existing machine so the result does not depend on whether AWS checks the ARN or the
+    # definition first (unverified).
+    _, arn = _create_standard_sm(client, created_state_machines)
     with pytest.raises(ClientError) as exc_info:
         client.update_state_machine(
-            stateMachineArn=UNKNOWN_STATE_MACHINE_ARN,
+            stateMachineArn=arn,
             definition=INVALID_ASL_DEFINITION,
         )
     assert_aws_error(exc_info, "InvalidDefinition")
