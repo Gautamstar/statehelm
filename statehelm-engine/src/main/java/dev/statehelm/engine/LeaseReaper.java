@@ -42,6 +42,7 @@ public final class LeaseReaper implements AutoCloseable {
     private final JdbcClient jdbc;
     private final EngineConfig config;
     private final TokenTimeoutSweeper tokenSweeper;
+    private final ExecutionTimeoutSweeper executionSweeper;
     private ScheduledExecutorService scheduler;
 
     public LeaseReaper(JdbcClient jdbc, EngineConfig config) {
@@ -49,6 +50,12 @@ public final class LeaseReaper implements AutoCloseable {
     }
 
     LeaseReaper(JdbcClient jdbc, EngineConfig config, TokenTimeoutSweeper tokenSweeper) {
+        this(jdbc, config, tokenSweeper, null);
+    }
+
+    LeaseReaper(JdbcClient jdbc, EngineConfig config, TokenTimeoutSweeper tokenSweeper,
+            ExecutionTimeoutSweeper executionSweeper) {
+        this.executionSweeper = executionSweeper;
         this.jdbc = jdbc;
         this.config = config;
         this.tokenSweeper = tokenSweeper;
@@ -76,6 +83,9 @@ public final class LeaseReaper implements AutoCloseable {
             }
             if (tokenSweeper != null) {
                 tokenSweeper.sweep();
+            }
+            if (executionSweeper != null) {
+                executionSweeper.sweep();
             }
         } catch (RuntimeException e) {
             LOG.warn("Lease reaper failed", e);

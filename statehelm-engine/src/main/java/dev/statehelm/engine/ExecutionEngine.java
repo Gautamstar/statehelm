@@ -7,6 +7,7 @@ import dev.statehelm.targets.TaskInvoker;
 import java.util.Optional;
 import java.util.UUID;
 import javax.sql.DataSource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -31,16 +32,22 @@ public final class ExecutionEngine implements AutoCloseable {
     private final StateExecutor executor;
     private final TransitionService transitions;
     private final TokenTimeoutSweeper tokenSweeper;
+    private final TaskTokenRepository tokenRepo;
+    private final ExecutionTerminator terminator;
+    private final ExecutionTimeoutSweeper executionSweeper;
 
     public ExecutionEngine(DataSource dataSource, TaskInvoker invoker, EngineConfig config) {
         this.jdbc = JdbcClient.create(dataSource);
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         this.events = new EventWriter(jdbc);
         this.steps = new StepRepository(jdbc);
-        this.executor = new StateExecutor(invoker, config, new TaskTokenRepository(jdbc), new RetryPolicy());
+        this.tokenRepo = new TaskTokenRepository(jdbc);
+        this.executor = new StateExecutor(invoker, config, this.tokenRepo, new RetryPolicy());
         this.transitions = new TransitionService(jdbc, tx, steps, events, executor);
         this.tokenSweeper = new TokenTimeoutSweeper(jdbc, tx, steps, executor, transitions);
-        this.reaper = new LeaseReaper(jdbc, config, tokenSweeper);
+        this.terminator = new ExecutionTerminator(jdbc, events);
+        this.executionSweeper = new ExecutionTimeoutSweeper(jdbc, tx, terminator);
+        this.reaper = new LeaseReaper(jdbc, config, tokenSweeper, executionSweeper);
         this.runner = new StepRunner(new StepClaimRepository(jdbc), steps, executor, transitions, config);
     }
 
@@ -52,6 +59,11 @@ public final class ExecutionEngine implements AutoCloseable {
     /** Times out overdue task tokens once (the reaper does this on its schedule); returns how many timed out. */
     public int sweepTokenTimeouts() {
         return tokenSweeper.sweep();
+    }
+
+    /** Times out executions past their state machine {@code TimeoutSeconds} once; returns how many timed out. */
+    public int sweepExecutionTimeouts() {
+        return executionSweeper.sweep();
     }
 
     /** Starts the step runner loop and the lease reaper. */
@@ -73,17 +85,30 @@ public final class ExecutionEngine implements AutoCloseable {
      *     {@code ExecutionAlreadyExists}
      */
     public StartedExecution startExecution(String stateMachineArn, String name, String inputJson) {
+        return startExecution(stateMachineArn, name, inputJson, null, null);
+    }
+
+    /**
+     * Like {@link #startExecution(String, String, String)} but pins the revision and execution ARN the
+     * caller already validated, so a concurrent UpdateStateMachine cannot change which revision runs.
+     * A null {@code revisionId} or {@code executionArn} falls back to the current revision or derived ARN.
+     */
+    public StartedExecution startExecution(String stateMachineArn, String name, String inputJson, UUID revisionId,
+            String executionArn) {
         String input = inputJson == null || inputJson.isBlank() ? "{}" : inputJson;
         validateInput(input);
         try {
-            return tx.execute(status -> insertExecution(stateMachineArn, name, input));
+            return tx.execute(status -> insertExecution(stateMachineArn, name, input, revisionId, executionArn));
         } catch (DuplicateKeyException e) {
             throw new EngineException("ExecutionAlreadyExists", "Execution already exists: " + name);
+        } catch (DataIntegrityViolationException e) {
+            throw new EngineException("StateMachineDoesNotExist", "State machine or revision does not exist: " + stateMachineArn);
         }
     }
 
-    private StartedExecution insertExecution(String smArn, String name, String input) {
-        UUID revision = jdbc.sql("""
+    private StartedExecution insertExecution(String smArn, String name, String input, UUID pinnedRevision,
+            String pinnedArn) {
+        UUID revision = pinnedRevision != null ? pinnedRevision : jdbc.sql("""
                         SELECT COALESCE(sm.current_revision_id,
                                         (SELECT r.revision_id FROM state_machine_revisions r
                                          WHERE r.state_machine_arn = sm.arn ORDER BY r.created_at DESC LIMIT 1))
@@ -94,7 +119,7 @@ public final class ExecutionEngine implements AutoCloseable {
                 .optional()
                 .orElseThrow(() -> new EngineException("StateMachineDoesNotExist", "State machine does not exist: " + smArn));
         String startAt = steps.startState(revision);
-        String arn = smArn.replace(":stateMachine:", ":execution:") + ":" + name;
+        String arn = pinnedArn != null ? pinnedArn : smArn.replace(":stateMachine:", ":execution:") + ":" + name;
         java.time.Instant started = jdbc.sql("""
                         INSERT INTO executions (arn, state_machine_arn, revision_id, name, input_json)
                         VALUES (:arn, :sm, :rev, :name, CAST(:in AS jsonb))
@@ -137,14 +162,14 @@ public final class ExecutionEngine implements AutoCloseable {
         resolveToken(token, "SUCCEEDED", c -> executor.finishTask(c, token, result), early);
     }
 
-    /** Validates that the token is pending and its step is WAITING_TOKEN on it; heartbeat deadlines are not enforced yet. */
+    /** Validates that the token is pending and its step is WAITING_TOKEN on it, then pushes its heartbeat deadline forward. */
     public void sendTaskHeartbeat(String token) {
         var row = jdbc.sql("""
-                        SELECT t.status, j.status, j.retry_state->>'token'
+                        SELECT t.status, j.status, j.retry_state->>'token', j.id
                         FROM task_tokens t JOIN step_jobs j ON j.id = t.step_job_id WHERE t.token = :t
                         """)
                 .param("t", token)
-                .query((rs, n) -> new String[] {rs.getString(1), rs.getString(2), rs.getString(3)}).optional()
+                .query((rs, n) -> new String[] {rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)}).optional()
                 .orElseThrow(() -> new EngineException("InvalidToken", "The provided task token is not valid"));
         if (!"PENDING".equals(row[0])) {
             throw new EngineException("TaskTimedOut", "The task token is no longer pending");
@@ -152,6 +177,8 @@ public final class ExecutionEngine implements AutoCloseable {
         if (!"WAITING_TOKEN".equals(row[1]) || !token.equals(row[2])) {
             throw new EngineException("InvalidToken", "The provided task token is not valid");
         }
+        steps.load(UUID.fromString(row[3]), null).map(executor::heartbeatInterval)
+                .ifPresent(interval -> tokenRepo.touchHeartbeat(token, interval));
     }
 
     /** Fails a {@code .waitForTaskToken} task; Retry and Catch rules of the state still apply. */
@@ -225,24 +252,56 @@ public final class ExecutionEngine implements AutoCloseable {
                 return jdbc.sql("SELECT stopped_at FROM executions WHERE arn = :a")
                         .param("a", executionArn).query((rs, n) -> rs.getTimestamp(1).toInstant()).single();
             }
-            java.time.Instant stopped = jdbc.sql("""
-                            UPDATE executions SET status = 'ABORTED', error = :e, cause = :c, stopped_at = NOW()
-                            WHERE arn = :a RETURNING stopped_at
-                            """)
-                    .param("e", error).param("c", cause).param("a", executionArn)
-                    .query((rs, n) -> rs.getTimestamp(1).toInstant()).single();
-            jdbc.sql("UPDATE step_jobs SET status = 'DONE', lease_until = NULL, updated_at = NOW() WHERE execution_arn = :a AND status <> 'DONE'")
-                    .param("a", executionArn).update();
-            jdbc.sql("UPDATE join_barriers SET status = 'FAILED' WHERE execution_arn = :a AND status = 'OPEN'")
-                    .param("a", executionArn).update();
-            jdbc.sql("UPDATE task_tokens SET status = 'FAILED' WHERE status = 'PENDING' AND step_job_id IN (SELECT id FROM step_jobs WHERE execution_arn = :a)")
-                    .param("a", executionArn).update();
-            ObjectNode d = Json.MAPPER.createObjectNode();
-            d.put("error", error);
-            d.put("cause", cause);
-            events.append(executionArn, "ExecutionAborted", d);
-            return stopped;
+            return terminator.cancel(executionArn, "ABORTED", "ExecutionAborted", error, cause);
         });
+    }
+
+    /** A snapshot of an execution row. */
+    public record ExecutionResult(String executionArn, String stateMachineArn, String name, String status,
+            java.time.Instant startDate, java.time.Instant stopDate, String input, String output, String error,
+            String cause) {}
+
+    /** Reads an execution row. */
+    public Optional<ExecutionResult> describeExecution(String executionArn) {
+        return jdbc.sql("""
+                        SELECT arn, state_machine_arn, name, status, started_at, stopped_at, input_json::text,
+                               output_json::text, error, cause FROM executions WHERE arn = :a
+                        """)
+                .param("a", executionArn)
+                .query((rs, n) -> new ExecutionResult(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                        rs.getTimestamp(5).toInstant(), rs.getTimestamp(6) == null ? null : rs.getTimestamp(6).toInstant(),
+                        rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10)))
+                .optional();
+    }
+
+    private static final java.time.Duration SYNC_MAX_WAIT = java.time.Duration.ofMinutes(5);
+
+    /**
+     * Waits until the execution is terminal, polling its row. The wait is bounded by the state machine's
+     * {@code TimeoutSeconds} (or five minutes); past the bound a still RUNNING execution is timed out.
+     *
+     * @throws EngineException {@code ExecutionDoesNotExist}
+     */
+    public ExecutionResult awaitCompletion(String executionArn) throws InterruptedException {
+        java.time.Duration bound = jdbc.sql("""
+                        SELECT (r.definition_json->>'TimeoutSeconds')::bigint FROM executions e
+                        JOIN state_machine_revisions r ON r.revision_id = e.revision_id WHERE e.arn = :a
+                        """)
+                .param("a", executionArn).query(Long.class).optional()
+                .map(java.time.Duration::ofSeconds).orElse(SYNC_MAX_WAIT);
+        long deadline = System.nanoTime() + bound.toNanos();
+        while (true) {
+            ExecutionResult r = describeExecution(executionArn)
+                    .orElseThrow(() -> new EngineException("ExecutionDoesNotExist", "Execution does not exist: " + executionArn));
+            if (!"RUNNING".equals(r.status())) {
+                return r;
+            }
+            if (System.nanoTime() >= deadline) {
+                executionSweeper.forceTimeOut(executionArn, "Synchronous execution timed out after " + bound.toSeconds() + "s");
+                return describeExecution(executionArn).orElse(r);
+            }
+            Thread.sleep(20);
+        }
     }
 
     /** Looks up the current status of an execution. */
