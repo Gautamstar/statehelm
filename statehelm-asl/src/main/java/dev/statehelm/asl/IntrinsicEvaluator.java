@@ -1,6 +1,7 @@
 package dev.statehelm.asl;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -15,12 +16,23 @@ import dev.statehelm.core.error.AslRuntimeException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
  * Recursive-descent parser and evaluator for ASL {@code States.*} intrinsic functions.
  */
 public final class IntrinsicEvaluator {
+
+    public static final int MAX_NESTING_DEPTH = 32;
+
+    private static final Set<String> SUPPORTED_FUNCTIONS = Set.of(
+            "States.Format",
+            "States.UUID",
+            "States.Array",
+            "States.JsonToString",
+            "States.StringToJson",
+            "States.MathAdd");
 
     private final JsonPathEvaluator jsonPathEvaluator;
     private final ObjectMapper objectMapper;
@@ -38,6 +50,31 @@ public final class IntrinsicEvaluator {
     }
 
     /**
+     * Validates an ASL intrinsic expression's syntax, nesting depth, and supported function names
+     * without evaluating it against a payload.
+     *
+     * @throws AslRuntimeException with {@code States.IntrinsicFailure} if invalid
+     */
+    public static void validateSyntax(String expression) {
+        if (expression == null || expression.isBlank()) {
+            throw failure("Intrinsic expression must not be blank");
+        }
+        Expr.Call root = new Parser(expression).parseRootCall();
+        validateCallNames(root);
+    }
+
+    private static void validateCallNames(Expr expr) {
+        if (expr instanceof Expr.Call call) {
+            if (!SUPPORTED_FUNCTIONS.contains(call.name())) {
+                throw failure("Unsupported intrinsic function: " + call.name());
+            }
+            for (Expr arg : call.args()) {
+                validateCallNames(arg);
+            }
+        }
+    }
+
+    /**
      * Parses and evaluates an ASL intrinsic expression against the given payload and context.
      *
      * @throws AslRuntimeException with {@code States.IntrinsicFailure} on syntax, arity, or type errors
@@ -48,12 +85,15 @@ public final class IntrinsicEvaluator {
         }
         Parser parser = new Parser(expression);
         Expr ast = parser.parseRootCall();
-        return evalExpr(ast, payload, context);
+        return evalExpr(ast, payload, context, 0);
     }
 
-    private JsonNode evalExpr(Expr expr, JsonNode payload, AslContext context) {
+    private JsonNode evalExpr(Expr expr, JsonNode payload, AslContext context, int depth) {
+        if (depth > MAX_NESTING_DEPTH) {
+            throw failure("Intrinsic expression exceeds maximum nesting depth of " + MAX_NESTING_DEPTH);
+        }
         return switch (expr) {
-            case Expr.Call call -> evalCall(call, payload, context);
+            case Expr.Call call -> evalCall(call, payload, context, depth);
             case Expr.StringLit str -> TextNode.valueOf(str.unescaped());
             case Expr.PathRef path -> evaluatePathArg(path.path(), payload, context);
             case Expr.NumberLit num -> num.node();
@@ -73,32 +113,32 @@ public final class IntrinsicEvaluator {
         }
     }
 
-    private JsonNode evalCall(Expr.Call call, JsonNode payload, AslContext context) {
+    private JsonNode evalCall(Expr.Call call, JsonNode payload, AslContext context, int depth) {
         return switch (call.name()) {
-            case "States.Format" -> evalFormat(call.args(), payload, context);
+            case "States.Format" -> evalFormat(call.args(), payload, context, depth);
             case "States.UUID" -> evalUuid(call.args());
-            case "States.Array" -> evalArray(call.args(), payload, context);
-            case "States.JsonToString" -> evalJsonToString(call.args(), payload, context);
-            case "States.StringToJson" -> evalStringToJson(call.args(), payload, context);
-            case "States.MathAdd" -> evalMathAdd(call.args(), payload, context);
+            case "States.Array" -> evalArray(call.args(), payload, context, depth);
+            case "States.JsonToString" -> evalJsonToString(call.args(), payload, context, depth);
+            case "States.StringToJson" -> evalStringToJson(call.args(), payload, context, depth);
+            case "States.MathAdd" -> evalMathAdd(call.args(), payload, context, depth);
             default -> throw failure("Unsupported intrinsic function: " + call.name());
         };
     }
 
-    private JsonNode evalFormat(List<Expr> args, JsonNode payload, AslContext context) {
+    private JsonNode evalFormat(List<Expr> args, JsonNode payload, AslContext context, int depth) {
         if (args.isEmpty()) {
             throw failure("States.Format requires at least 1 argument");
         }
         List<JsonNode> evaluatedArgs = new ArrayList<>(args.size() - 1);
         for (int i = 1; i < args.size(); i++) {
-            evaluatedArgs.add(evalExpr(args.get(i), payload, context));
+            evaluatedArgs.add(evalExpr(args.get(i), payload, context, depth + 1));
         }
 
         Expr templateExpr = args.get(0);
         if (templateExpr instanceof Expr.StringLit lit) {
             return TextNode.valueOf(formatTemplate(lit.raw(), evaluatedArgs, true));
         }
-        JsonNode templateNode = evalExpr(templateExpr, payload, context);
+        JsonNode templateNode = evalExpr(templateExpr, payload, context, depth + 1);
         if (!templateNode.isTextual()) {
             throw failure("States.Format first argument must be a string");
         }
@@ -162,19 +202,19 @@ public final class IntrinsicEvaluator {
         return TextNode.valueOf(UUID.randomUUID().toString());
     }
 
-    private JsonNode evalArray(List<Expr> args, JsonNode payload, AslContext context) {
+    private JsonNode evalArray(List<Expr> args, JsonNode payload, AslContext context, int depth) {
         ArrayNode array = objectMapper.createArrayNode();
         for (Expr arg : args) {
-            array.add(evalExpr(arg, payload, context));
+            array.add(evalExpr(arg, payload, context, depth + 1));
         }
         return array;
     }
 
-    private JsonNode evalJsonToString(List<Expr> args, JsonNode payload, AslContext context) {
+    private JsonNode evalJsonToString(List<Expr> args, JsonNode payload, AslContext context, int depth) {
         if (args.size() != 1) {
             throw failure("States.JsonToString requires exactly 1 argument, got " + args.size());
         }
-        JsonNode value = evalExpr(args.get(0), payload, context);
+        JsonNode value = evalExpr(args.get(0), payload, context, depth + 1);
         try {
             return TextNode.valueOf(objectMapper.writeValueAsString(value));
         } catch (JsonProcessingException e) {
@@ -182,37 +222,45 @@ public final class IntrinsicEvaluator {
         }
     }
 
-    private JsonNode evalStringToJson(List<Expr> args, JsonNode payload, AslContext context) {
+    private JsonNode evalStringToJson(List<Expr> args, JsonNode payload, AslContext context, int depth) {
         if (args.size() != 1) {
             throw failure("States.StringToJson requires exactly 1 argument, got " + args.size());
         }
-        JsonNode value = evalExpr(args.get(0), payload, context);
+        JsonNode value = evalExpr(args.get(0), payload, context, depth + 1);
         if (!value.isTextual()) {
             throw failure("States.StringToJson argument must be a string");
         }
+        String raw = value.asText();
+        if (raw.isBlank()) {
+            throw failure("States.StringToJson argument must not be empty or whitespace-only");
+        }
         try {
-            JsonNode parsed = objectMapper.readTree(value.asText());
+            JsonNode parsed = objectMapper.reader(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(raw);
             return parsed == null ? NullNode.instance : parsed;
         } catch (JsonProcessingException e) {
             throw failure("States.StringToJson failed to parse JSON string: " + e.getOriginalMessage(), e);
         }
     }
 
-    private JsonNode evalMathAdd(List<Expr> args, JsonNode payload, AslContext context) {
+    private JsonNode evalMathAdd(List<Expr> args, JsonNode payload, AslContext context, int depth) {
         if (args.size() != 2) {
             throw failure("States.MathAdd requires exactly 2 arguments, got " + args.size());
         }
-        JsonNode left = evalExpr(args.get(0), payload, context);
-        JsonNode right = evalExpr(args.get(1), payload, context);
+        JsonNode left = evalExpr(args.get(0), payload, context, depth + 1);
+        JsonNode right = evalExpr(args.get(1), payload, context, depth + 1);
         if (!left.isNumber() || !right.isNumber()) {
             throw failure("States.MathAdd requires numeric arguments");
         }
         if (left.isIntegralNumber() && right.isIntegralNumber()) {
-            long sum = left.asLong() + right.asLong();
-            if (sum >= Integer.MIN_VALUE && sum <= Integer.MAX_VALUE) {
-                return IntNode.valueOf((int) sum);
+            try {
+                long sum = Math.addExact(left.asLong(), right.asLong());
+                if (sum >= Integer.MIN_VALUE && sum <= Integer.MAX_VALUE) {
+                    return IntNode.valueOf((int) sum);
+                }
+                return LongNode.valueOf(sum);
+            } catch (ArithmeticException e) {
+                throw failure("States.MathAdd integer overflow", e);
             }
-            return LongNode.valueOf(sum);
         }
         return DoubleNode.valueOf(left.asDouble() + right.asDouble());
     }
@@ -255,7 +303,7 @@ public final class IntrinsicEvaluator {
 
         Expr.Call parseRootCall() {
             skipWhitespace();
-            Expr expr = parseExpression();
+            Expr expr = parseExpression(0);
             skipWhitespace();
             if (pos != input.length()) {
                 throw failure("Unexpected trailing characters at position " + pos + " in: " + input);
@@ -266,7 +314,10 @@ public final class IntrinsicEvaluator {
             return call;
         }
 
-        private Expr parseExpression() {
+        private Expr parseExpression(int depth) {
+            if (depth > MAX_NESTING_DEPTH) {
+                throw failure("Intrinsic expression exceeds maximum nesting depth of " + MAX_NESTING_DEPTH);
+            }
             skipWhitespace();
             if (pos >= input.length()) {
                 throw failure("Unexpected end of intrinsic expression");
@@ -294,12 +345,12 @@ public final class IntrinsicEvaluator {
                 return new Expr.NullLit();
             }
             if (input.startsWith("States.", pos)) {
-                return parseCall();
+                return parseCall(depth);
             }
             throw failure("Unexpected token at position " + pos + " in: " + input);
         }
 
-        private Expr.Call parseCall() {
+        private Expr.Call parseCall(int depth) {
             int start = pos;
             while (pos < input.length()) {
                 char c = input.charAt(pos);
@@ -323,7 +374,7 @@ public final class IntrinsicEvaluator {
                 return new Expr.Call(name, args);
             }
             while (true) {
-                args.add(parseExpression());
+                args.add(parseExpression(depth + 1));
                 skipWhitespace();
                 if (pos >= input.length()) {
                     throw failure("Unterminated argument list for '" + name + "'");

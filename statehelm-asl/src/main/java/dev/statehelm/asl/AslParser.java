@@ -1,5 +1,6 @@
 package dev.statehelm.asl;
 
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -25,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Parses raw Amazon States Language (ASL) JSON text into a {@link StateMachineDefinition}.
@@ -35,6 +37,39 @@ public final class AslParser {
     private static final int DEFAULT_RETRY_MAX_ATTEMPTS = 3;
     private static final double DEFAULT_RETRY_BACKOFF_RATE = 2.0;
 
+    private static final Set<String> MACHINE_FIELDS = Set.of(
+            "Comment", "Version", "TimeoutSeconds", "StartAt", "States", "QueryLanguage");
+    private static final Set<String> ITEM_PROCESSOR_FIELDS = Set.of(
+            "Comment", "Version", "TimeoutSeconds", "StartAt", "States", "QueryLanguage", "ProcessorConfig");
+    private static final Set<String> TASK_FIELDS = Set.of(
+            "Type", "Comment", "QueryLanguage", "Resource", "InputPath", "Parameters",
+            "ResultSelector", "ResultPath", "OutputPath", "Next", "End",
+            "TimeoutSeconds", "TimeoutSecondsPath", "HeartbeatSeconds", "HeartbeatSecondsPath",
+            "Retry", "Catch");
+    private static final Set<String> PASS_FIELDS = Set.of(
+            "Type", "Comment", "QueryLanguage", "InputPath", "Parameters",
+            "Result", "ResultPath", "OutputPath", "Next", "End");
+    private static final Set<String> CHOICE_FIELDS = Set.of(
+            "Type", "Comment", "QueryLanguage", "InputPath", "OutputPath", "Choices", "Default");
+    private static final Set<String> WAIT_FIELDS = Set.of(
+            "Type", "Comment", "QueryLanguage", "InputPath", "OutputPath",
+            "Seconds", "SecondsPath", "Timestamp", "TimestampPath", "Next", "End");
+    private static final Set<String> PARALLEL_FIELDS = Set.of(
+            "Type", "Comment", "QueryLanguage", "InputPath", "Parameters",
+            "ResultSelector", "ResultPath", "OutputPath", "Branches", "Retry", "Catch", "Next", "End");
+    private static final Set<String> MAP_FIELDS = Set.of(
+            "Type", "Comment", "QueryLanguage", "InputPath", "ItemsPath", "Parameters",
+            "ItemSelector", "ItemProcessor", "Iterator", "MaxConcurrency", "ProcessorConfig",
+            "ResultSelector", "ResultPath", "OutputPath", "Retry", "Catch", "Next", "End");
+    private static final Set<String> SUCCEED_FIELDS = Set.of(
+            "Type", "Comment", "QueryLanguage", "InputPath", "OutputPath");
+    private static final Set<String> FAIL_FIELDS = Set.of(
+            "Type", "Comment", "QueryLanguage", "Error", "ErrorPath", "Cause", "CausePath");
+    private static final Set<String> RETRY_FIELDS = Set.of(
+            "ErrorEquals", "IntervalSeconds", "MaxAttempts", "BackoffRate", "MaxDelaySeconds", "JitterStrategy");
+    private static final Set<String> CATCH_FIELDS = Set.of(
+            "ErrorEquals", "ResultPath", "Next", "Comment");
+
     private final ObjectMapper objectMapper;
 
     public AslParser() {
@@ -42,7 +77,9 @@ public final class AslParser {
     }
 
     public AslParser(ObjectMapper objectMapper) {
-        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
+        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null")
+                .copy()
+                .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
     }
 
     /**
@@ -67,17 +104,31 @@ public final class AslParser {
         }
 
         List<String> errors = new ArrayList<>();
-        StateMachineDefinition definition = parseStateMachine(root, "root", errors);
+        StateMachineDefinition definition = parseStateMachine(root, "root", false, errors);
         if (!errors.isEmpty()) {
             throw new AslValidationException(errors);
         }
         return definition;
     }
 
-    private StateMachineDefinition parseStateMachine(JsonNode node, String scope, List<String> errors) {
+    private StateMachineDefinition parseStateMachine(
+            JsonNode node, String scope, boolean allowProcessorConfig, List<String> errors) {
         if (node == null || !node.isObject()) {
             errors.add(scope + ": state machine definition must be a JSON object");
             return new StateMachineDefinition(null, null, null, null, Map.of());
+        }
+        rejectUnknownFields(node, allowProcessorConfig ? ITEM_PROCESSOR_FIELDS : MACHINE_FIELDS, scope, errors);
+        validateQueryLanguage(node, scope, errors);
+        if (allowProcessorConfig && node.has("ProcessorConfig") && !node.get("ProcessorConfig").isNull()) {
+            JsonNode procCfg = node.get("ProcessorConfig");
+            if (!procCfg.isObject()) {
+                errors.add(scope + ".ProcessorConfig: must be a JSON object");
+            } else {
+                String mode = optionalText(procCfg, "Mode", scope + ".ProcessorConfig", errors);
+                if (mode != null && !"INLINE".equals(mode)) {
+                    errors.add(scope + ".ProcessorConfig.Mode: only 'INLINE' mode is supported, got '" + mode + "'");
+                }
+            }
         }
 
         String comment = optionalText(node, "Comment", scope, errors);
@@ -117,6 +168,7 @@ public final class AslParser {
             errors.add(scope + ": missing required 'Type'");
             return null;
         }
+        validateQueryLanguage(node, scope, errors);
         String comment = optionalText(node, "Comment", scope, errors);
 
         return switch (type) {
@@ -137,6 +189,7 @@ public final class AslParser {
 
     private TaskState parseTaskState(
             String name, String comment, JsonNode node, String scope, List<String> errors) {
+        rejectUnknownFields(node, TASK_FIELDS, scope, errors);
         String resource = optionalText(node, "Resource", scope, errors);
         PathSpec inputPath = parsePathSpec(node, "InputPath", scope, errors);
         JsonNode parameters = optionalObject(node, "Parameters", scope, errors);
@@ -160,6 +213,7 @@ public final class AslParser {
 
     private PassState parsePassState(
             String name, String comment, JsonNode node, String scope, List<String> errors) {
+        rejectUnknownFields(node, PASS_FIELDS, scope, errors);
         PathSpec inputPath = parsePathSpec(node, "InputPath", scope, errors);
         JsonNode parameters = optionalObject(node, "Parameters", scope, errors);
         JsonNode result = node.has("Result") ? node.get("Result").deepCopy() : null;
@@ -173,6 +227,7 @@ public final class AslParser {
 
     private ChoiceState parseChoiceState(
             String name, String comment, JsonNode node, String scope, List<String> errors) {
+        rejectUnknownFields(node, CHOICE_FIELDS, scope, errors);
         if (node.has("Next") || node.has("End")) {
             errors.add(scope + ": Choice state must not specify 'Next' or 'End'");
         }
@@ -285,6 +340,7 @@ public final class AslParser {
 
     private WaitState parseWaitState(
             String name, String comment, JsonNode node, String scope, List<String> errors) {
+        rejectUnknownFields(node, WAIT_FIELDS, scope, errors);
         PathSpec inputPath = parsePathSpec(node, "InputPath", scope, errors);
         PathSpec outputPath = parsePathSpec(node, "OutputPath", scope, errors);
         Integer seconds = optionalInt(node, "Seconds", scope, errors);
@@ -301,6 +357,7 @@ public final class AslParser {
 
     private ParallelState parseParallelState(
             String name, String comment, JsonNode node, String scope, List<String> errors) {
+        rejectUnknownFields(node, PARALLEL_FIELDS, scope, errors);
         PathSpec inputPath = parsePathSpec(node, "InputPath", scope, errors);
         JsonNode parameters = optionalObject(node, "Parameters", scope, errors);
         JsonNode resultSelector = optionalObject(node, "ResultSelector", scope, errors);
@@ -318,7 +375,7 @@ public final class AslParser {
                 errors.add(scope + ": 'Branches' must be an array");
             } else {
                 for (int i = 0; i < branchesNode.size(); i++) {
-                    branches.add(parseStateMachine(branchesNode.get(i), scope + ".Branches[" + i + "]", errors));
+                    branches.add(parseStateMachine(branchesNode.get(i), scope + ".Branches[" + i + "]", false, errors));
                 }
             }
         }
@@ -330,6 +387,21 @@ public final class AslParser {
 
     private MapState parseMapState(
             String name, String comment, JsonNode node, String scope, List<String> errors) {
+        if (node.has("ItemReader") || node.has("ItemBatcher") || node.has("ResultWriter")) {
+            errors.add(scope + ": Distributed Map fields (ItemReader, ItemBatcher, ResultWriter) are not supported");
+        }
+        if (node.has("ProcessorConfig") && !node.get("ProcessorConfig").isNull()) {
+            JsonNode procCfg = node.get("ProcessorConfig");
+            if (!procCfg.isObject()) {
+                errors.add(scope + ".ProcessorConfig: must be a JSON object");
+            } else {
+                String mode = optionalText(procCfg, "Mode", scope + ".ProcessorConfig", errors);
+                if (mode != null && !"INLINE".equals(mode)) {
+                    errors.add(scope + ".ProcessorConfig.Mode: only 'INLINE' mode is supported, got '" + mode + "'");
+                }
+            }
+        }
+        rejectUnknownFields(node, MAP_FIELDS, scope, errors);
         PathSpec inputPath = parsePathSpec(node, "InputPath", scope, errors);
         String itemsPath = node.has("ItemsPath") ? optionalText(node, "ItemsPath", scope, errors) : "$";
         JsonNode parameters = optionalObject(node, "Parameters", scope, errors);
@@ -344,10 +416,14 @@ public final class AslParser {
         List<CatchRule> catchRules = parseCatchRules(node.get("Catch"), scope + ".Catch", errors);
 
         StateMachineDefinition iterator = null;
-        if (node.has("ItemProcessor") && !node.get("ItemProcessor").isNull()) {
-            iterator = parseStateMachine(node.get("ItemProcessor"), scope + ".ItemProcessor", errors);
-        } else if (node.has("Iterator") && !node.get("Iterator").isNull()) {
-            iterator = parseStateMachine(node.get("Iterator"), scope + ".Iterator", errors);
+        boolean hasItemProcessor = node.has("ItemProcessor") && !node.get("ItemProcessor").isNull();
+        boolean hasIterator = node.has("Iterator") && !node.get("Iterator").isNull();
+        if (hasItemProcessor && hasIterator) {
+            errors.add(scope + ": Map state cannot specify both 'ItemProcessor' and 'Iterator'");
+        } else if (hasItemProcessor) {
+            iterator = parseStateMachine(node.get("ItemProcessor"), scope + ".ItemProcessor", true, errors);
+        } else if (hasIterator) {
+            iterator = parseStateMachine(node.get("Iterator"), scope + ".Iterator", false, errors);
         }
 
         return new MapState(
@@ -357,6 +433,7 @@ public final class AslParser {
 
     private SucceedState parseSucceedState(
             String name, String comment, JsonNode node, String scope, List<String> errors) {
+        rejectUnknownFields(node, SUCCEED_FIELDS, scope, errors);
         if (node.has("Next") || node.has("End")) {
             errors.add(scope + ": Succeed state must not specify 'Next' or 'End'");
         }
@@ -367,6 +444,7 @@ public final class AslParser {
 
     private FailState parseFailState(
             String name, String comment, JsonNode node, String scope, List<String> errors) {
+        rejectUnknownFields(node, FAIL_FIELDS, scope, errors);
         if (node.has("Next") || node.has("End")) {
             errors.add(scope + ": Fail state must not specify 'Next' or 'End'");
         }
@@ -393,6 +471,7 @@ public final class AslParser {
                 errors.add(itemScope + ": Retry entry must be a JSON object");
                 continue;
             }
+            rejectUnknownFields(item, RETRY_FIELDS, itemScope, errors);
             List<String> errorEquals = parseStringArray(item.get("ErrorEquals"), itemScope + ".ErrorEquals", errors);
             Integer interval = optionalInt(item, "IntervalSeconds", itemScope, errors);
             Integer maxAttempts = optionalInt(item, "MaxAttempts", itemScope, errors);
@@ -427,6 +506,7 @@ public final class AslParser {
                 errors.add(itemScope + ": Catch entry must be a JSON object");
                 continue;
             }
+            rejectUnknownFields(item, CATCH_FIELDS, itemScope, errors);
             List<String> errorEquals = parseStringArray(item.get("ErrorEquals"), itemScope + ".ErrorEquals", errors);
             PathSpec resultPath = parsePathSpec(item, "ResultPath", itemScope, errors);
             String next = optionalText(item, "Next", itemScope, errors);
@@ -489,11 +569,32 @@ public final class AslParser {
             return null;
         }
         JsonNode value = parent.get(field);
-        if (!value.isIntegralNumber()) {
-            errors.add(scope + "." + field + ": must be an integer");
+        if (!value.isIntegralNumber() || !value.canConvertToInt()) {
+            errors.add(scope + "." + field + ": must be a 32-bit integer");
             return null;
         }
         return value.asInt();
+    }
+
+    private void rejectUnknownFields(
+            JsonNode node, Set<String> allowed, String scope, List<String> errors) {
+        Iterator<String> fieldNames = node.fieldNames();
+        while (fieldNames.hasNext()) {
+            String field = fieldNames.next();
+            if (!allowed.contains(field)) {
+                errors.add(scope + ": unknown or unsupported field '" + field + "'");
+            }
+        }
+    }
+
+    private void validateQueryLanguage(JsonNode node, String scope, List<String> errors) {
+        if (!node.has("QueryLanguage") || node.get("QueryLanguage").isNull()) {
+            return;
+        }
+        JsonNode ql = node.get("QueryLanguage");
+        if (!ql.isTextual() || !"JSONPath".equals(ql.asText())) {
+            errors.add(scope + ".QueryLanguage: only 'JSONPath' is supported, got '" + ql.asText() + "'");
+        }
     }
 
     private Double optionalDouble(JsonNode parent, String field, String scope, List<String> errors) {
