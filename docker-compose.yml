@@ -1,28 +1,61 @@
 services:
   postgres:
-    image: postgres:16-alpine
-    container_name: statehelm-postgres
+    image: postgres:16.8-alpine3.21
     environment:
-      POSTGRES_DB: statehelm
-      POSTGRES_USER: statehelm
-      POSTGRES_PASSWORD: statehelm
+      POSTGRES_DB: ${POSTGRES_DB:-statehelm}
+      POSTGRES_USER: ${STATEHELM_DB_USER:-statehelm}
+      POSTGRES_PASSWORD: ${STATEHELM_DB_PASSWORD:-statehelm}
     ports:
-      - "5432:5432"
+      # Use 5433 on the host by default to avoid colliding with a local Postgres on 5432.
+      - "127.0.0.1:${STATEHELM_DB_HOST_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U statehelm -d statehelm"]
+      test: ["CMD-SHELL", "pg_isready -U ${STATEHELM_DB_USER:-statehelm} -d ${POSTGRES_DB:-statehelm}"]
       interval: 5s
       timeout: 5s
       retries: 10
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        BUILD_UI: ${BUILD_UI:-true}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      STATEHELM_BIND_ADDRESS: ${STATEHELM_BIND_ADDRESS:-0.0.0.0}
+      STATEHELM_DB_URL: ${STATEHELM_DB_URL:-jdbc:postgresql://postgres:5432/statehelm}
+      STATEHELM_DB_USER: ${STATEHELM_DB_USER:-statehelm}
+      STATEHELM_DB_PASSWORD: ${STATEHELM_DB_PASSWORD:-statehelm}
+      STATEHELM_AUTH_MODE: ${STATEHELM_AUTH_MODE:-DEV_BYPASS}
+      STATEHELM_REGION: ${STATEHELM_REGION:-us-east-1}
+      STATEHELM_SQS_ENABLED: ${STATEHELM_SQS_ENABLED:-false}
+      STATEHELM_SQS_ENDPOINT: ${STATEHELM_SQS_ENDPOINT:-}
+      JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75.0}
+    ports:
+      - "127.0.0.1:${STATEHELM_APP_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8080/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    restart: unless-stopped
 
   prometheus:
-    image: prom/prometheus:latest
-    container_name: statehelm-prometheus
+    image: prom/prometheus:v3.2.1
+    depends_on:
+      app:
+        condition: service_started
     ports:
-      - "9090:9090"
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    restart: unless-stopped
 
 volumes:
   pgdata:
