@@ -19,6 +19,10 @@
             <groupId>dev.statehelm</groupId>
             <artifactId>statehelm-core</artifactId>
         </dependency>
+        <dependency>
+            <groupId>org.apache.httpcomponents.client5</groupId>
+            <artifactId>httpclient5</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>org.junit.jupiter</groupId>
