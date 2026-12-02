@@ -1,0 +1,49 @@
+{
+  "name": "10_fail_state_static_and_dynamic",
+  "description": "Fail state with static Error/Cause and dynamic ErrorPath/CausePath",
+  "kind": "execution",
+  "definition": {
+    "StartAt": "CheckFailType",
+    "States": {
+      "CheckFailType": {
+        "Type": "Choice",
+        "Choices": [
+          { "Variable": "$.dynamic", "BooleanEquals": true, "Next": "DynamicFail" }
+        ],
+        "Default": "StaticFail"
+      },
+      "StaticFail": {
+        "Type": "Fail",
+        "Error": "OrderRejected",
+        "Cause": "Insufficient funds"
+      },
+      "DynamicFail": {
+        "Type": "Fail",
+        "ErrorPath": "$.err.code",
+        "CausePath": "$.err.detail"
+      }
+    }
+  },
+  "cases": [
+    {
+      "caseName": "static Fail state",
+      "input": { "dynamic": false },
+      "expectedStatus": "FAILED",
+      "expectedError": "OrderRejected",
+      "expectedCause": "Insufficient funds"
+    },
+    {
+      "caseName": "dynamic Fail state using ErrorPath and CausePath",
+      "input": {
+        "dynamic": true,
+        "err": {
+          "code": "InventoryMissing",
+          "detail": "SKU-99 out of stock"
+        }
+      },
+      "expectedStatus": "FAILED",
+      "expectedError": "InventoryMissing",
+      "expectedCause": "SKU-99 out of stock"
+    }
+  ]
+}

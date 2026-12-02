@@ -1,0 +1,33 @@
+{
+  "name": "08_choice_no_match_error",
+  "description": "Choice without Default raises States.NoChoiceMatched when no rule matches",
+  "kind": "execution",
+  "definition": {
+    "StartAt": "StrictChoice",
+    "States": {
+      "StrictChoice": {
+        "Type": "Choice",
+        "Choices": [
+          {
+            "Variable": "$.status",
+            "StringEquals": "READY",
+            "Next": "Ok"
+          }
+        ]
+      },
+      "Ok": {
+        "Type": "Succeed"
+      }
+    }
+  },
+  "cases": [
+    {
+      "caseName": "fails with States.NoChoiceMatched",
+      "input": {
+        "status": "PENDING"
+      },
+      "expectedStatus": "FAILED",
+      "expectedError": "States.NoChoiceMatched"
+    }
+  ]
+}

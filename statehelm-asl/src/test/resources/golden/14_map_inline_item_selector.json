@@ -1,0 +1,103 @@
+{
+  "name": "14_map_inline_item_selector",
+  "description": "Inline Map state using ItemsPath, MaxConcurrency, ItemSelector/Parameters, ItemProcessor and legacy Iterator",
+  "kind": "execution",
+  "definition": {
+    "StartAt": "ChooseMode",
+    "States": {
+      "ChooseMode": {
+        "Type": "Choice",
+        "Choices": [
+          { "Variable": "$.useLegacy", "BooleanEquals": true, "Next": "LegacyMap" }
+        ],
+        "Default": "ModernMap"
+      },
+      "ModernMap": {
+        "Type": "Map",
+        "ItemsPath": "$.items",
+        "MaxConcurrency": 2,
+        "ItemSelector": {
+          "idx.$": "$$.Map.Item.Index",
+          "val.$": "$$.Map.Item.Value",
+          "prefix.$": "$.prefix"
+        },
+        "ItemProcessor": {
+          "ProcessorConfig": { "Mode": "INLINE" },
+          "StartAt": "EchoItem",
+          "States": {
+            "EchoItem": {
+              "Type": "Task",
+              "Resource": "mock://echo",
+              "End": true
+            }
+          }
+        },
+        "ResultPath": "$.results",
+        "End": true
+      },
+      "LegacyMap": {
+        "Type": "Map",
+        "ItemsPath": "$.items",
+        "MaxConcurrency": 1,
+        "Parameters": {
+          "idx.$": "$$.Map.Item.Index",
+          "val.$": "$$.Map.Item.Value"
+        },
+        "Iterator": {
+          "StartAt": "FormatItem",
+          "States": {
+            "FormatItem": {
+              "Type": "Pass",
+              "Parameters": {
+                "entry.$": "States.Format('{}:{}', $.idx, $.val)"
+              },
+              "End": true
+            }
+          }
+        },
+        "ResultPath": "$.results",
+        "End": true
+      }
+    }
+  },
+  "cases": [
+    {
+      "caseName": "ItemProcessor with ItemSelector and empty/non-empty arrays",
+      "input": {
+        "useLegacy": false,
+        "prefix": "p",
+        "items": ["red", "blue"]
+      },
+      "mockTasks": {
+        "mock://echo": { "echoInput": true }
+      },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": {
+        "useLegacy": false,
+        "prefix": "p",
+        "items": ["red", "blue"],
+        "results": [
+          { "idx": 0, "val": "red", "prefix": "p" },
+          { "idx": 1, "val": "blue", "prefix": "p" }
+        ]
+      }
+    },
+    {
+      "caseName": "legacy Iterator with Parameters",
+      "input": {
+        "useLegacy": true,
+        "items": ["x", "y", "z"]
+      },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": {
+        "useLegacy": true,
+        "items": ["x", "y", "z"],
+        "results": [
+          { "entry": "0:x" },
+          { "entry": "1:y" },
+          { "entry": "2:z" }
+        ]
+      }
+    }
+  ]
+}

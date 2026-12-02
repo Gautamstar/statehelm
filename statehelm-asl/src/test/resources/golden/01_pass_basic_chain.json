@@ -1,0 +1,52 @@
+{
+  "name": "01_pass_basic_chain",
+  "description": "Pass -> Pass -> Succeed with static Result and ResultPath",
+  "kind": "execution",
+  "definition": {
+    "Comment": "Basic Pass state chain",
+    "StartAt": "InjectMetadata",
+    "States": {
+      "InjectMetadata": {
+        "Type": "Pass",
+        "Result": {
+          "engine": "statehelm",
+          "version": 1
+        },
+        "ResultPath": "$.meta",
+        "Next": "AddCoords"
+      },
+      "AddCoords": {
+        "Type": "Pass",
+        "Result": {
+          "x": 10,
+          "y": 20
+        },
+        "ResultPath": "$.coords",
+        "Next": "Done"
+      },
+      "Done": {
+        "Type": "Succeed"
+      }
+    }
+  },
+  "cases": [
+    {
+      "caseName": "chains two pass states and preserves initial input",
+      "input": {
+        "requestId": "req-100"
+      },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": {
+        "requestId": "req-100",
+        "meta": {
+          "engine": "statehelm",
+          "version": 1
+        },
+        "coords": {
+          "x": 10,
+          "y": 20
+        }
+      }
+    }
+  ]
+}

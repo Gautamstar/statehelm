@@ -1,0 +1,70 @@
+{
+  "name": "03_parameters_and_result_selector",
+  "description": "Parameters using static values, JSONPath, and $$ context alongside Task ResultSelector",
+  "kind": "execution",
+  "context": {
+    "executionId": "arn:aws:states:us-east-1:000000000000:execution:OrderFlow:exec-03",
+    "executionName": "exec-03",
+    "stateMachineId": "arn:aws:states:us-east-1:000000000000:stateMachine:OrderFlow",
+    "stateMachineName": "OrderFlow",
+    "roleArn": "arn:aws:iam::000000000000:role/StepRole",
+    "startTime": "2026-12-01T12:00:00Z"
+  },
+  "definition": {
+    "StartAt": "ChargeOrder",
+    "States": {
+      "ChargeOrder": {
+        "Type": "Task",
+        "Resource": "mock://charge",
+        "Parameters": {
+          "orderId.$": "$.order.id",
+          "currency": "USD",
+          "audit": {
+            "execName.$": "$$.Execution.Name",
+            "stateName.$": "$$.State.Name",
+            "smName.$": "$$.StateMachine.Name"
+          }
+        },
+        "ResultSelector": {
+          "code.$": "$.status",
+          "tx.$": "$.txId"
+        },
+        "ResultPath": "$.receipt",
+        "End": true
+      }
+    }
+  },
+  "cases": [
+    {
+      "caseName": "evaluates Parameters and ResultSelector while preserving original input",
+      "input": {
+        "order": {
+          "id": "ord-77"
+        }
+      },
+      "mockTasks": {
+        "mock://charge": {
+          "attempts": [
+            {
+              "output": {
+                "status": 200,
+                "txId": "tx-991",
+                "internalSecret": "omit-me"
+              }
+            }
+          ]
+        }
+      },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": {
+        "order": {
+          "id": "ord-77"
+        },
+        "receipt": {
+          "code": 200,
+          "tx": "tx-991"
+        }
+      }
+    }
+  ]
+}

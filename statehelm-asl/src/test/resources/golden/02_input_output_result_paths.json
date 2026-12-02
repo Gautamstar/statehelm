@@ -1,0 +1,99 @@
+{
+  "name": "02_input_output_result_paths",
+  "description": "InputPath, nested ResultPath creating missing parents, OutputPath, explicit null ResultPath and InputPath",
+  "kind": "execution",
+  "definition": {
+    "StartAt": "CheckStep",
+    "States": {
+      "CheckStep": {
+        "Type": "Choice",
+        "Choices": [
+          {
+            "Variable": "$.mode",
+            "StringEquals": "nested",
+            "Next": "NestedPaths"
+          },
+          {
+            "Variable": "$.mode",
+            "StringEquals": "nullInput",
+            "Next": "NullInputStep"
+          }
+        ],
+        "Default": "NullResultStep"
+      },
+      "NestedPaths": {
+        "Type": "Pass",
+        "InputPath": "$.payload",
+        "Result": {
+          "status": "ok"
+        },
+        "ResultPath": "$.meta.check",
+        "OutputPath": "$.meta",
+        "End": true
+      },
+      "NullInputStep": {
+        "Type": "Pass",
+        "InputPath": null,
+        "Parameters": {
+          "seen.$": "$"
+        },
+        "ResultPath": "$.computed",
+        "OutputPath": "$",
+        "End": true
+      },
+      "NullResultStep": {
+        "Type": "Pass",
+        "Result": {
+          "shouldBeDiscarded": true
+        },
+        "ResultPath": null,
+        "End": true
+      }
+    }
+  },
+  "cases": [
+    {
+      "caseName": "nested ResultPath and OutputPath filter",
+      "input": {
+        "mode": "nested",
+        "payload": {
+          "x": 1
+        },
+        "keep": true
+      },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": {
+        "check": {
+          "status": "ok"
+        }
+      }
+    },
+    {
+      "caseName": "explicit null InputPath yields empty object while ResultPath merges into raw input",
+      "input": {
+        "mode": "nullInput",
+        "raw": 42
+      },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": {
+        "mode": "nullInput",
+        "raw": 42,
+        "computed": {
+          "seen": {}
+        }
+      }
+    },
+    {
+      "caseName": "explicit null ResultPath discards result and forwards raw input",
+      "input": {
+        "mode": "discard",
+        "raw": 99
+      },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": {
+        "mode": "discard",
+        "raw": 99
+      }
+    }
+  ]
+}

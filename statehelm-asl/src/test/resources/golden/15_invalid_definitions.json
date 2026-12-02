@@ -1,0 +1,121 @@
+{
+  "name": "15_invalid_definitions",
+  "description": "Invalid ASL definitions that must throw AslValidationException",
+  "kind": "invalid_definitions",
+  "cases": [
+    {
+      "caseName": "malformed JSON string",
+      "definitionRaw": "{ not valid json",
+      "expectedErrorFragment": "JSON"
+    },
+    {
+      "caseName": "missing StartAt",
+      "definitionRaw": {
+        "States": {
+          "Done": { "Type": "Succeed" }
+        }
+      },
+      "expectedErrorFragment": "StartAt"
+    },
+    {
+      "caseName": "StartAt references unknown state",
+      "definitionRaw": {
+        "StartAt": "MissingState",
+        "States": {
+          "Done": { "Type": "Succeed" }
+        }
+      },
+      "expectedErrorFragment": "MissingState"
+    },
+    {
+      "caseName": "Next references unknown state",
+      "definitionRaw": {
+        "StartAt": "First",
+        "States": {
+          "First": { "Type": "Pass", "Next": "Ghost" }
+        }
+      },
+      "expectedErrorFragment": "Ghost"
+    },
+    {
+      "caseName": "non-terminal state missing both Next and End",
+      "definitionRaw": {
+        "StartAt": "Step",
+        "States": {
+          "Step": { "Type": "Pass" }
+        }
+      },
+      "expectedErrorFragment": "Next"
+    },
+    {
+      "caseName": "state specifies both Next and End=true",
+      "definitionRaw": {
+        "StartAt": "First",
+        "States": {
+          "First": { "Type": "Pass", "Next": "Second", "End": true },
+          "Second": { "Type": "Succeed" }
+        }
+      },
+      "expectedErrorFragment": "End"
+    },
+    {
+      "caseName": "empty States object",
+      "definitionRaw": {
+        "StartAt": "Done",
+        "States": {}
+      },
+      "expectedErrorFragment": "States"
+    },
+    {
+      "caseName": "Task missing Resource",
+      "definitionRaw": {
+        "StartAt": "Run",
+        "States": {
+          "Run": { "Type": "Task", "End": true }
+        }
+      },
+      "expectedErrorFragment": "Resource"
+    },
+    {
+      "caseName": "Wait with multiple wait specifiers",
+      "definitionRaw": {
+        "StartAt": "Pause",
+        "States": {
+          "Pause": { "Type": "Wait", "Seconds": 5, "SecondsPath": "$.s", "End": true }
+        }
+      },
+      "expectedErrorFragment": "Wait"
+    },
+    {
+      "caseName": "Parallel with empty Branches",
+      "definitionRaw": {
+        "StartAt": "Fork",
+        "States": {
+          "Fork": { "Type": "Parallel", "Branches": [], "End": true }
+        }
+      },
+      "expectedErrorFragment": "Branches"
+    },
+    {
+      "caseName": "Map missing ItemProcessor and Iterator",
+      "definitionRaw": {
+        "StartAt": "Loop",
+        "States": {
+          "Loop": { "Type": "Map", "End": true }
+        }
+      },
+      "expectedErrorFragment": "ItemProcessor"
+    },
+    {
+      "caseName": "Fail state must not specify Next",
+      "definitionRaw": {
+        "StartAt": "Boom",
+        "States": {
+          "Boom": { "Type": "Fail", "Error": "E", "Next": "After" },
+          "After": { "Type": "Succeed" }
+        }
+      },
+      "expectedErrorFragment": "Fail"
+    }
+  ]
+}

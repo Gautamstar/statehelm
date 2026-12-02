@@ -1,0 +1,46 @@
+{
+  "name": "05_intrinsics_json_math_uuid",
+  "description": "States.StringToJson, States.JsonToString, States.MathAdd (positive/negative), and States.UUID()",
+  "kind": "execution",
+  "definition": {
+    "StartAt": "EvaluateIntrinsics",
+    "States": {
+      "EvaluateIntrinsics": {
+        "Type": "Pass",
+        "Parameters": {
+          "parsed.$": "States.StringToJson($.rawJson)",
+          "serialized.$": "States.JsonToString($.obj)",
+          "added.$": "States.MathAdd($.base, 7)",
+          "subtracted.$": "States.MathAdd($.base, -4)",
+          "id.$": "States.UUID()"
+        },
+        "End": true
+      }
+    }
+  },
+  "cases": [
+    {
+      "caseName": "evaluates JSON conversion, MathAdd, and UUID generation",
+      "input": {
+        "rawJson": "{\"active\":true,\"n\":12}",
+        "obj": {
+          "k": "v"
+        },
+        "base": 10
+      },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": {
+        "parsed": {
+          "active": true,
+          "n": 12
+        },
+        "serialized": "{\"k\":\"v\"}",
+        "added": 17,
+        "subtracted": 6
+      },
+      "expectedOutputRegex": {
+        "/id": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+      }
+    }
+  ]
+}

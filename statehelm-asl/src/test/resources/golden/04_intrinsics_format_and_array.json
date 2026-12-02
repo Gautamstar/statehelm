@@ -1,0 +1,36 @@
+{
+  "name": "04_intrinsics_format_and_array",
+  "description": "States.Format with escaped quotes/braces, States.Array, and nested intrinsic calls",
+  "kind": "execution",
+  "definition": {
+    "StartAt": "FormatPayload",
+    "States": {
+      "FormatPayload": {
+        "Type": "Pass",
+        "Parameters": {
+          "greeting.$": "States.Format('Hello \\'{}\\', braces \\{\\} count={}', $.user, $.count)",
+          "list.$": "States.Array($.first, $.second, 3, true, null)",
+          "nested.$": "States.Format('items={}', States.JsonToString(States.Array($.first, $.second)))"
+        },
+        "End": true
+      }
+    }
+  },
+  "cases": [
+    {
+      "caseName": "evaluates States.Format escapes, States.Array, and nested calls",
+      "input": {
+        "user": "Ada",
+        "count": 5,
+        "first": "alpha",
+        "second": "beta"
+      },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": {
+        "greeting": "Hello 'Ada', braces {} count=5",
+        "list": ["alpha", "beta", 3, true, null],
+        "nested": "items=[\"alpha\",\"beta\"]"
+      }
+    }
+  ]
+}

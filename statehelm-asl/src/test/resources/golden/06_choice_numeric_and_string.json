@@ -1,0 +1,93 @@
+{
+  "name": "06_choice_numeric_and_string",
+  "description": "Choice state with NumericGreaterThan, NumericEqualsPath, StringEquals, StringMatches, and Default",
+  "kind": "execution",
+  "definition": {
+    "StartAt": "RouteOrder",
+    "States": {
+      "RouteOrder": {
+        "Type": "Choice",
+        "Choices": [
+          {
+            "Variable": "$.amount",
+            "NumericGreaterThan": 1000,
+            "Next": "HighValue"
+          },
+          {
+            "Variable": "$.amount",
+            "NumericEqualsPath": "$.expectedAmount",
+            "Next": "ExactMatch"
+          },
+          {
+            "Variable": "$.tier",
+            "StringEquals": "GOLD",
+            "Next": "GoldTier"
+          },
+          {
+            "Variable": "$.filename",
+            "StringMatches": "invoice-*.pdf",
+            "Next": "InvoicePdf"
+          }
+        ],
+        "Default": "StandardRoute"
+      },
+      "HighValue": {
+        "Type": "Pass",
+        "Result": { "route": "HIGH" },
+        "End": true
+      },
+      "ExactMatch": {
+        "Type": "Pass",
+        "Result": { "route": "EXACT" },
+        "End": true
+      },
+      "GoldTier": {
+        "Type": "Pass",
+        "Result": { "route": "GOLD" },
+        "End": true
+      },
+      "InvoicePdf": {
+        "Type": "Pass",
+        "Result": { "route": "INVOICE_PDF" },
+        "End": true
+      },
+      "StandardRoute": {
+        "Type": "Pass",
+        "Result": { "route": "DEFAULT" },
+        "End": true
+      }
+    }
+  },
+  "cases": [
+    {
+      "caseName": "matches NumericGreaterThan first",
+      "input": { "amount": 1500, "expectedAmount": 1500, "tier": "GOLD", "filename": "invoice-1.pdf" },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": { "route": "HIGH" }
+    },
+    {
+      "caseName": "matches NumericEqualsPath",
+      "input": { "amount": 250, "expectedAmount": 250, "tier": "SILVER", "filename": "note.txt" },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": { "route": "EXACT" }
+    },
+    {
+      "caseName": "matches StringEquals",
+      "input": { "amount": 50, "expectedAmount": 99, "tier": "GOLD", "filename": "note.txt" },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": { "route": "GOLD" }
+    },
+    {
+      "caseName": "matches StringMatches wildcard",
+      "input": { "amount": 50, "expectedAmount": 99, "tier": "BRONZE", "filename": "invoice-2026-01.pdf" },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": { "route": "INVOICE_PDF" }
+    },
+    {
+      "caseName": "falls back to Default when nothing matches",
+      "input": { "amount": 50, "expectedAmount": 99, "tier": "BRONZE", "filename": "readme.md" },
+      "expectedStatus": "SUCCEEDED",
+      "expectedOutput": { "route": "DEFAULT" }
+    }
+  ]
+}
