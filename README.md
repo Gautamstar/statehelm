@@ -4,26 +4,58 @@ A self-hosted, open-source workflow engine that is **ASL-compatible** and **AWS 
 
 Point the AWS CLI, `boto3` or Terraform at Statehelm with `--endpoint-url` and run Amazon States Language state machines on your own infrastructure, with no per-transition pricing.
 
-> **Status: early development.** Milestone 1 (core, ASL compiler, API skeleton) is complete. The durable execution engine is milestone 2 and is in progress. You cannot run executions end to end yet.
+> **Status: M1 to M3 complete, M4 (live UI and demo deploy) is planned.** You can run state machines end to end today. The engine, AWS API, HTTP/SQS targets, boto3 conformance suite, crash-recovery test and benchmarks are done and green in CI.
 
 Statehelm is a clean-room implementation. It does not use AWS Step Functions Local code and does not reproduce the Amazon States Language specification text.
 
-## What works today (M1)
+## What works today
 
-- **ASL compiler** (`statehelm-asl`): parser and validator, JSONPath evaluation (`InputPath`, `Parameters`, `ResultSelector`, `ResultPath`, `OutputPath`, `$$` context), `States.*` intrinsics (`Format`, `UUID`, `Array`, `JsonToString`, `StringToJson`, `MathAdd`), `Choice` and `Retry` evaluators, and an in-memory interpreter. It passes 15 golden input/output fixtures covering all eight state types.
-- **Schema** (`statehelm-core`): sealed `AslState` AST and a Flyway `V1__init.sql` for state machines and revisions, executions, execution events, step jobs, join barriers and task tokens.
-- **API skeleton** (`statehelm-api`): `POST /` with `X-Amz-Target`, the 14 Step Functions RPC actions, AWS JSON 1.0 error responses, SigV4 verification (plus a `DEV_BYPASS` mode for local use), request body size limits and an SSE event stream skeleton.
-- **Claim query** (`statehelm-engine`, on the M2 branch): a `FOR UPDATE SKIP LOCKED` step-claim query with a concurrency test.
+- **ASL compiler** (`statehelm-asl`): parser and validator, JSONPath (`InputPath`, `Parameters`, `ResultSelector`, `ResultPath`, `OutputPath`, `$$` context), `States.*` intrinsics (`Format`, `UUID`, `Array`, `JsonToString`, `StringToJson`, `MathAdd`), `Choice` and `Retry` evaluators. 15 golden fixtures cover all eight state types.
+- **Durable engine** (`statehelm-engine`): `FOR UPDATE SKIP LOCKED` step claiming, durable `Wait`, `Retry`/`Catch`, `Parallel` and `Map` through join barriers (with `MaxConcurrency`), a lease reaper, `.waitForTaskToken` with timeouts and heartbeats, `TimeoutSeconds` per task and per state machine, and `StartSyncExecution`.
+- **Targets** (`statehelm-targets`): virtual-thread HTTP invoker with an SSRF guard that validates the resolved address inside the HTTP client's DNS lookup (so DNS rebinding cannot swap the address), redirects disabled, response size cap. SQS through an optional AWS SDK adapter (`statehelm.sqs.enabled`, off by default).
+- **API** (`statehelm-api`): all 14 Step Functions RPC actions on `POST /`, AWS JSON 1.0 errors, SigV4 verification (plus `DEV_BYPASS` for local use), request size limits, and an SSE endpoint skeleton for the UI.
+- **Tests:** about 280 JUnit tests, a 29-test `boto3` conformance suite (`tests/boto3-compat/`), and a 3-replica crash-recovery test (`tests/chaos/run.sh`): 200 executions with 8 `SIGKILL`s gave 200 SUCCEEDED, 0 lost transitions, 0 duplicate events.
 
-## What is not built yet
+## Known gaps
 
-| Milestone | Scope |
-| :-- | :-- |
-| M2 | Durable engine (worker loop, `Wait`, `Retry`/`Catch`, `Parallel`/`Map` barriers, lease reaper), HTTP/SQS targets with an SSRF guard and `.waitForTaskToken`, API handlers wired to the engine, `boto3` conformance tests |
-| M3 | Crash-recovery test across 3 replicas, Terraform `aws_sfn_state_machine` test, CI, `k6` benchmarks |
-| M4 | Live DAG debugger UI (React Flow), demo mode, Docker Compose deployment |
+- Terraform `aws_sfn_state_machine` works only through a test shim (`infra/terraform-test/`). The AWS provider also calls `ValidateStateMachineDefinition`, `ListStateMachineVersions`, `ListTagsForResource`, `TagResource` and `UntagResource`, which the API does not implement yet.
+- `traceHeader` on `StartExecution` is accepted and dropped.
+- SQS has not been tested against a real queue.
+- The SSE stream does not yet publish engine events (M4).
+
+## Roadmap
+
+| Milestone | Scope | Status |
+| :-- | :-- | :-- |
+| M1 | Core, ASL compiler, API skeleton | Done |
+| M2 | Durable engine, targets, API handlers, `boto3` suite | Done |
+| M3 | Crash-recovery test, Terraform test, CI, `k6` benchmarks | Done |
+| M4 | Live DAG debugger (React Flow), SSRF-locked demo mode, Docker Compose + Cloudflare Tunnel | Planned, see `HANDOFF.md` section 13 |
 
 Out of scope for v1: distributed S3 Map, JSONata, activity polling and the 200+ native AWS service integrations.
+
+## Quick start
+
+```sh
+docker compose up -d postgres
+mvn -pl statehelm-app -am package -DskipTests
+STATEHELM_AUTH_MODE=DEV_BYPASS java -jar statehelm-app/target/statehelm-app-0.1.0-SNAPSHOT.jar
+
+aws stepfunctions list-state-machines --endpoint-url http://localhost:8080 --region us-east-1
+```
+
+`DEV_BYPASS` skips signature checks, so use it only on a machine you control. Any AWS SDK or `boto3` client works the same way with `endpoint_url`.
+
+## Performance
+
+Measured on an M4 Pro MacBook (24 GB) with Postgres, the replicas and the load generator all on the same machine, 32 virtual users (`bench/`, `k6`). Run-to-run variance is high, see `bench/results/RESULTS.md`.
+
+| Machine | Replicas | Transitions/s | p99 latency |
+| :-- | :-- | :-- | :-- |
+| Pass-only | 1 | 374 | 1082 ms |
+| Pass-only | 3 | 851 | 544 ms |
+| Task (HTTP) | 1 | 234 | 675 ms |
+| Task (HTTP) | 3 | 394 | 643 ms |
 
 ## Architecture
 
@@ -36,6 +68,9 @@ statehelm-engine/    SKIP LOCKED worker loop, Wait, Retry/Catch, barriers, lease
 statehelm-targets/   virtual-thread HTTP/SQS invoker, SSRF guard, waitForTaskToken
 statehelm-api/       AWS-style RPC endpoint, SigV4, SSE
 statehelm-app/       Spring Boot executable wiring all modules
+tests/               boto3 conformance suite, chaos test
+bench/               k6 benchmarks
+infra/               Terraform smoke test
 ```
 
 Workers claim `PENDING` step jobs with `SELECT ... FOR UPDATE SKIP LOCKED`, take a lease, and run the step. If a replica dies, its lease expires and the job becomes claimable again, so steps must be safe to retry. Parallel and Map branches join through an atomic `remaining_count` decrement on `join_barriers`. See `docs/architecture.excalidraw` for the diagram.
@@ -49,7 +84,10 @@ Requirements: Java 21, Maven, and Docker (Testcontainers starts `postgres:16-alp
 ```sh
 mvn test                           # whole workspace
 mvn -pl statehelm-asl -am test     # one module and its dependencies
+tests/chaos/run.sh                 # 3-replica SIGKILL crash-recovery test
 ```
+
+The `boto3` suite is described in `tests/boto3-compat/README.md`; CI runs it against the built jar.
 
 ## Configuration
 
@@ -61,6 +99,7 @@ Defaults live in `statehelm-app/src/main/resources/application.yml`.
 | `STATEHELM_DB_USER` / `STATEHELM_DB_PASSWORD` | `statehelm` / `statehelm` | Database credentials |
 | `STATEHELM_AUTH_MODE` | `DEV_BYPASS` | `DEV_BYPASS` skips signature checks and is for local use only. Use SigV4 mode anywhere else. |
 | `STATEHELM_REGION` | `us-east-1` | Region expected in SigV4 credential scopes |
+| `statehelm.sqs.enabled` | `false` | Turns on the AWS SDK SQS adapter (credentials from the default AWS chain) |
 
 Metrics are exposed at `/actuator/prometheus`.
 
