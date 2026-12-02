@@ -14,7 +14,12 @@ services:
     environment:
       STATEHELM_DEMO_ENABLED: "true"
       STATEHELM_BIND_ADDRESS: ${STATEHELM_BIND_ADDRESS:-0.0.0.0}
-      STATEHELM_AUTH_MODE: ${STATEHELM_AUTH_MODE:-SIGV4}
+      # The Studio UI has no SigV4 credentials, so the public demo is anonymous by design. Demo mode
+      # refuses to start with DEV_BYPASS unless ALLOW_ANONYMOUS is set. Protection comes from the demo
+      # guards (target allowlist, rate limits, caps, TTL purge), not from authentication.
+      STATEHELM_AUTH_MODE: DEV_BYPASS
+      STATEHELM_DEMO_ALLOW_ANONYMOUS: "true"
+      STATEHELM_DEMO_TRUST_CF_HEADER: "true"
       STATEHELM_TARGETS_ALLOW_PRIVATE_ADDRESSES: "false"
       STATEHELM_SQS_ENABLED: "false"
     deploy:

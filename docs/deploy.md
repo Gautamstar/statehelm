@@ -52,12 +52,12 @@ The `docker-compose.demo.yml` overlay layers on top of `docker-compose.yml`:
 
 - Sets `STATEHELM_DEMO_ENABLED=true` (`statehelm.demo.enabled=true`)
 - Sets `STATEHELM_BIND_ADDRESS=0.0.0.0` so `cloudflared` and `prometheus` reach `app:8080` on the internal Docker network
-- Defaults `STATEHELM_AUTH_MODE=SIGV4`, forces `STATEHELM_TARGETS_ALLOW_PRIVATE_ADDRESSES=false`, and disables SQS
+- Forces `STATEHELM_AUTH_MODE=DEV_BYPASS` with `STATEHELM_DEMO_ALLOW_ANONYMOUS=true` (the Studio UI has no SigV4 credentials, so the demo is anonymous by design; the demo guards protect it), forces `STATEHELM_TARGETS_ALLOW_PRIVATE_ADDRESSES=false`, and disables SQS
 - Removes all host port mappings for `postgres`, `prometheus`, and `app` so `cloudflared` is the only ingress path
 - Applies CPU and memory limits to `app` (default `1.0` CPU, `512M` memory)
 - Adds `cloudflared` (`tunnel --no-autoupdate run`) using `TUNNEL_TOKEN`
 
-Configure `.env` for demo mode (set a strong `STATEHELM_DB_PASSWORD`, `STATEHELM_AUTH_MODE=SIGV4`, and `TUNNEL_TOKEN`), then start:
+Configure `.env` for demo mode (set a strong `STATEHELM_DB_PASSWORD` and `TUNNEL_TOKEN`; the overlay sets the auth mode itself), then start:
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build
@@ -151,7 +151,7 @@ docker compose start postgres app
 
 Complete every item before pointing a public hostname at the demo stack:
 
-- [ ] **Auth mode:** `STATEHELM_AUTH_MODE` is set to `SIGV4`. Confirm `DEV_BYPASS` is NOT set anywhere in `.env` or container environment variables.
+- [ ] **Auth mode:** for a non-demo public instance, `STATEHELM_AUTH_MODE=SIGV4` and `DEV_BYPASS` appears nowhere. For the public demo, `docker-compose.demo.yml` runs `DEV_BYPASS` with `STATEHELM_DEMO_ALLOW_ANONYMOUS=true`; that is safe only with `STATEHELM_DEMO_ENABLED=true` and the Cloudflare Tunnel as the only way in (no published host ports).
 - [ ] **Demo mode enabled:** `STATEHELM_DEMO_ENABLED=true` is active in the `app` container and startup logs confirm demo guards and example seeding ran.
 - [ ] **No exposed DB or internal ports:** `docker compose -f docker-compose.yml -f docker-compose.demo.yml config` shows no `ports:` entries on `postgres`, `prometheus`, or `app`, and `ss -tulpn` (or `lsof -iTCP -sTCP:LISTEN`) on the host confirms ports 5432, 5433, 8080, and 9090 are not listening on public interfaces.
 - [ ] **Rate limits active:** Demo mode per-client rate limits (keyed on `CF-Connecting-IP`) and execution/input size caps are enabled. Verify with rapid requests that excess calls return `429`.
