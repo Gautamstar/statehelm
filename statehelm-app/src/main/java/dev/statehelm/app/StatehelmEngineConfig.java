@@ -3,7 +3,15 @@ package dev.statehelm.app;
 import dev.statehelm.api.ExecutionCommands;
 import dev.statehelm.engine.EngineConfig;
 import dev.statehelm.engine.ExecutionEngine;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.statehelm.targets.DemoTargetPolicy;
 import dev.statehelm.targets.HttpTaskInvoker;
+import dev.statehelm.targets.InvocationResult;
+import java.util.List;
+import java.util.Set;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.core.env.Environment;
 import dev.statehelm.targets.SqsPort;
 import dev.statehelm.targets.SqsTaskInvoker;
 import dev.statehelm.targets.SsrfGuard;
@@ -21,7 +29,12 @@ public class StatehelmEngineConfig {
 
     @Bean
     public SsrfGuard ssrfGuard(
-            @org.springframework.beans.factory.annotation.Value("${statehelm.targets.allow-private-addresses:false}") boolean allowPrivate) {
+            @org.springframework.beans.factory.annotation.Value("${statehelm.targets.allow-private-addresses:false}") boolean allowPrivate,
+            @org.springframework.beans.factory.annotation.Value("${statehelm.demo.enabled:false}") boolean demo) {
+        if (demo && allowPrivate) {
+            throw new IllegalStateException("statehelm.demo.enabled=true cannot be combined with "
+                    + "statehelm.targets.allow-private-addresses=true");
+        }
         return new SsrfGuard(allowPrivate);
     }
 
@@ -35,8 +48,31 @@ public class StatehelmEngineConfig {
     }
 
     @Bean
-    public TaskInvoker taskInvoker(SsrfGuard guard, SqsPort sqs) {
-        return new TaskInvokerRouter(new HttpTaskInvoker(guard), new SqsTaskInvoker(sqs));
+    public TaskInvoker taskInvoker(SsrfGuard guard, SqsPort sqs, Environment env) {
+        if (!env.getProperty("statehelm.demo.enabled", Boolean.class, false)) {
+            return new TaskInvokerRouter(new HttpTaskInvoker(guard), new SqsTaskInvoker(sqs));
+        }
+        return demoInvoker(guard, env);
+    }
+
+    /**
+     * Demo mode: HTTP targets must pass {@link DemoTargetPolicy} (built-in endpoints or the configured
+     * allowlist) before any DNS lookup, and SQS is switched off.
+     */
+    private static TaskInvoker demoInvoker(SsrfGuard guard, Environment env) {
+        List<String> hosts = Binder.get(env).bind("statehelm.demo.allowed-hosts", Bindable.listOf(String.class))
+                .orElse(List.of());
+        DemoTargetPolicy policy = new DemoTargetPolicy(() -> selfPort(env), Set.copyOf(hosts));
+        TaskInvoker sqsOff = request -> new InvocationResult.Failure(
+                HttpTaskInvoker.ERROR_TASK_FAILED, DemoTargetPolicy.DENIED_MESSAGE);
+        return new TaskInvokerRouter(
+                new HttpTaskInvoker(guard, HttpTaskInvoker.DEFAULT_MAX_RESPONSE_BYTES, new ObjectMapper(), policy), sqsOff);
+    }
+
+    /** The port the embedded server actually listens on (assigned after startup when configured as 0). */
+    static int selfPort(Environment env) {
+        Integer actual = env.getProperty("local.server.port", Integer.class);
+        return actual != null ? actual : env.getProperty("server.port", Integer.class, 8080);
     }
 
     @Bean
