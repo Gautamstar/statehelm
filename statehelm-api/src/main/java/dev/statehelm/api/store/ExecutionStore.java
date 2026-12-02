@@ -213,6 +213,37 @@ public class ExecutionStore {
         return out;
     }
 
+    /** Returns whether an execution with this ARN exists (no ARN format check). */
+    public boolean executionExists(String arn) {
+        return exists(arn);
+    }
+
+    /**
+     * Returns up to {@code limit} history events with {@code event_id > afterEventId} in ascending order, shaped
+     * exactly like the entries of GetExecutionHistory.
+     */
+    public List<ObjectNode> eventsAfter(String arn, int afterEventId, int limit) {
+        return jdbc.sql("SELECT event_id, previous_event_id, type, details_json::text AS details, timestamp "
+                        + "FROM execution_events WHERE execution_arn = :arn AND event_id > :cur "
+                        + "ORDER BY event_id ASC LIMIT :lim")
+                .param("arn", arn).param("cur", afterEventId).param("lim", limit)
+                .query((rs, i) -> eventNode(rs.getInt("event_id"), rs.getInt("previous_event_id"),
+                        rs.getString("type"), rs.getString("details"), rs.getTimestamp("timestamp").toInstant()))
+                .list();
+    }
+
+    /** Returns {@code {status, output?, error?, cause?}} for an execution, or empty when it does not exist. */
+    public java.util.Optional<ObjectNode> outcome(String arn) {
+        return jdbc.sql("SELECT status, output_json::text AS output, error, cause FROM executions WHERE arn = :arn")
+                .param("arn", arn).query((rs, i) -> {
+                    ObjectNode n = mapper.createObjectNode().put("status", rs.getString("status"));
+                    putIfPresent(n, "output", rs.getString("output"));
+                    putIfPresent(n, "error", rs.getString("error"));
+                    putIfPresent(n, "cause", rs.getString("cause"));
+                    return n;
+                }).optional();
+    }
+
     private int parseEventCursor(String token) {
         if (token == null) {
             return 0;

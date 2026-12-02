@@ -48,12 +48,17 @@ public class StatehelmPersistenceAutoConfiguration {
     }
 
     @Bean
-    @ConditionalOnMissingBean(SfnRpcHandler.class)
-    public SfnRpcHandler postgresSfnRpcHandler(JdbcClient jdbc, ObjectMapper mapper,
-                                               ObjectProvider<StatehelmAuthProperties> auth,
-                                               StateMachineStore machines, ExecutionCommands commands) {
+    @ConditionalOnMissingBean(ExecutionStore.class)
+    public ExecutionStore executionStore(JdbcClient jdbc, ObjectMapper mapper,
+                                         ObjectProvider<StatehelmAuthProperties> auth,
+                                         StateMachineStore machines, ExecutionCommands commands) {
         StatehelmAuthProperties props = auth.getIfAvailable(StatehelmAuthProperties::defaults);
-        ArnSupport arns = new ArnSupport(props.region(), ACCOUNT_ID);
-        return new PostgresSfnRpcHandler(machines, new ExecutionStore(jdbc, mapper, arns, machines, commands));
+        return new ExecutionStore(jdbc, mapper, new ArnSupport(props.region(), ACCOUNT_ID), machines, commands);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(SfnRpcHandler.class)
+    public SfnRpcHandler postgresSfnRpcHandler(StateMachineStore machines, ExecutionStore executions) {
+        return new PostgresSfnRpcHandler(machines, executions);
     }
 }

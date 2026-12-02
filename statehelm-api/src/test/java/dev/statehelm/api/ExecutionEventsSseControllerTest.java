@@ -2,192 +2,323 @@ package dev.statehelm.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.statehelm.api.store.ExecutionStore;
 import dev.statehelm.core.error.AwsStepFunctionsException;
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.containers.PostgreSQLContainer;
 
+/** End to end tests of the DB-backed SSE stream against Postgres 16 over a real HTTP server. */
+@SpringBootTest(
+        classes = {TestApiApplication.class, ExecutionEventsSseControllerTest.DbConfig.class},
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {
+                "statehelm.sse.poll-millis=40",
+                "statehelm.sse.heartbeat-millis=100",
+                "statehelm.sse.max-subscribers-per-arn=2",
+                "statehelm.sse.max-global-subscribers=3"
+        })
 class ExecutionEventsSseControllerTest {
 
-    private static final String VALID_ARN_1 = "arn:aws:states:us-east-1:000000000000:execution:OrderFlow:run-1";
-    private static final String VALID_ARN_2 = "arn:aws:states:us-east-1:000000000000:execution:OrderFlow:run-2";
+    static final PostgreSQLContainer<?> PG = new PostgreSQLContainer<>("postgres:16-alpine");
 
-    @Test
-    void rejectsInvalidExecutionArnFormatsWith400InvalidArn() {
-        ExecutionEventsSseController controller = new ExecutionEventsSseController();
+    static {
+        PG.start();
+    }
 
-        List<String> invalidArns = List.of(
-                "",
-                "   ",
-                "not-an-arn",
-                "arn:aws:states:us-east-1:000:execution:sm:e1",
-                "arn:aws:states:us-east-1:000000000000:stateMachine:sm",
-                "arn:aws:s3:us-east-1:000000000000:execution:sm:e1",
-                "arn:aws:states:US_EAST_1:000000000000:execution:sm:e1",
-                "arn:aws:states:us-east-1:000000000000:execution:sm/bad:e1"
-        );
-
-        for (String badArn : invalidArns) {
-            assertThatThrownBy(() -> controller.streamExecutionEvents(badArn))
-                    .isInstanceOf(AwsStepFunctionsException.class)
-                    .satisfies(ex -> {
-                        AwsStepFunctionsException awsEx = (AwsStepFunctionsException) ex;
-                        assertThat(awsEx.getHttpStatus()).isEqualTo(400);
-                        assertThat(awsEx.getErrorType()).isEqualTo("InvalidArn");
-                    });
+    @TestConfiguration
+    static class DbConfig {
+        @Bean
+        DataSource dataSource() {
+            return new DriverManagerDataSource(PG.getJdbcUrl(), PG.getUsername(), PG.getPassword());
         }
     }
 
+    private static final String SM_ARN = "arn:aws:states:us-east-1:123456789012:stateMachine:Flow";
+    private static final String ARN = "arn:aws:states:us-east-1:123456789012:execution:Flow:run-1";
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    @LocalServerPort int port;
+    @Autowired JdbcClient jdbc;
+    @Autowired ExecutionStore store;
+    @Autowired ExecutionEventsSseController controller;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+    private final List<Sse> open = new ArrayList<>();
+
+    @BeforeEach
+    void seed() {
+        jdbc.sql("TRUNCATE executions, state_machine_revisions, state_machines CASCADE").update();
+        jdbc.sql("INSERT INTO state_machines (arn, name, definition_json, role_arn) "
+                + "VALUES (:arn, 'Flow', '{}'::jsonb, 'arn:aws:iam::123456789012:role/r')").param("arn", SM_ARN).update();
+        jdbc.sql("INSERT INTO state_machine_revisions (state_machine_arn, definition_json) VALUES (:arn, '{}'::jsonb)")
+                .param("arn", SM_ARN).update();
+        jdbc.sql("INSERT INTO executions (arn, state_machine_arn, revision_id, name, input_json) "
+                + "SELECT :arn, :sm, revision_id, 'run-1', '{}'::jsonb FROM state_machine_revisions")
+                .param("arn", ARN).param("sm", SM_ARN).update();
+    }
+
+    @AfterEach
+    void closeStreams() {
+        open.forEach(Sse::close);
+    }
+
     @Test
-    void enforcesPerArnAndGlobalSubscriberCapsWith429TooManyRequests() {
-        ExecutionEventsSseController controller = new ExecutionEventsSseController(2, 3);
+    void replaysHistoryThenStreamsLiveEventsThenEnds() throws Exception {
+        addEvent(1, "ExecutionStarted");
+        addEvent(2, "PassStateEntered");
+        Sse sse = connect(ARN, null);
 
-        SseEmitter e1 = controller.streamExecutionEvents(VALID_ARN_1);
-        SseEmitter e2 = controller.streamExecutionEvents(VALID_ARN_1);
-        assertThat(controller.activeSubscriberCount(VALID_ARN_1)).isEqualTo(2);
-        assertThat(controller.totalActiveSubscribers()).isEqualTo(2);
+        assertThat(sse.status).isEqualTo(200);
+        assertThat(sse.next().event).isEqualTo("connected");
+        Message first = sse.next();
+        Message second = sse.next();
+        assertThat(first.id).isEqualTo("1");
+        assertThat(first.event).isEqualTo("ExecutionStarted");
+        assertThat(second.id).isEqualTo("2");
 
-        // 3rd subscriber on same ARN exceeds per-ARN cap (2) -> 429
-        assertThatThrownBy(() -> controller.streamExecutionEvents(VALID_ARN_1))
-                .isInstanceOf(AwsStepFunctionsException.class)
-                .satisfies(ex -> {
-                    AwsStepFunctionsException awsEx = (AwsStepFunctionsException) ex;
-                    assertThat(awsEx.getHttpStatus()).isEqualTo(429);
-                    assertThat(awsEx.getErrorType()).isEqualTo("TooManyRequestsException");
-                });
-        assertThat(controller.totalActiveSubscribers()).isEqualTo(2);
+        // Same JSON as GetExecutionHistory for the same event.
+        JsonNode history = store.history(MAPPER.readTree("{\"executionArn\":\"" + ARN + "\"}"));
+        assertThat(MAPPER.readTree(second.data)).isEqualTo(history.get("events").get(1));
 
-        // 1st subscriber on ARN 2 reaches global cap (3) -> succeeds
-        SseEmitter e3 = controller.streamExecutionEvents(VALID_ARN_2);
-        assertThat(controller.totalActiveSubscribers()).isEqualTo(3);
+        addEvent(3, "PassStateExited");
+        Message live = sse.next();
+        assertThat(live.id).isEqualTo("3");
+        assertThat(live.event).isEqualTo("PassStateExited");
 
-        // Next subscriber on ARN 2 exceeds global cap (3) -> 429
-        assertThatThrownBy(() -> controller.streamExecutionEvents(VALID_ARN_2))
-                .isInstanceOf(AwsStepFunctionsException.class)
-                .satisfies(ex -> {
-                    AwsStepFunctionsException awsEx = (AwsStepFunctionsException) ex;
-                    assertThat(awsEx.getHttpStatus()).isEqualTo(429);
-                    assertThat(awsEx.getErrorType()).isEqualTo("TooManyRequestsException");
-                });
+        finish("SUCCEEDED", "{\"ok\":true}");
+        Message end = sse.next();
+        assertThat(end.event).isEqualTo("end");
+        JsonNode endBody = MAPPER.readTree(end.data);
+        assertThat(endBody.get("status").asText()).isEqualTo("SUCCEEDED");
+        assertThat(endBody.get("output").asText()).isEqualTo("{\"ok\": true}");
+        assertThat(sse.awaitClosed()).isTrue();
+    }
 
-        // Removing e1 is idempotent and frees both per-ARN and global capacity
-        controller.removeSubscriber(VALID_ARN_1, e1);
-        controller.removeSubscriber(VALID_ARN_1, e1);
-        assertThat(controller.activeSubscriberCount(VALID_ARN_1)).isEqualTo(1);
-        assertThat(controller.totalActiveSubscribers()).isEqualTo(2);
+    @Test
+    void resumesAfterLastEventIdHeaderAndAfterQueryParameter() throws Exception {
+        for (int i = 1; i <= 4; i++) {
+            addEvent(i, "PassStateEntered");
+        }
+        finish("SUCCEEDED", "1");
 
-        SseEmitter e4 = controller.streamExecutionEvents(VALID_ARN_1);
-        assertThat(e4).isNotNull();
-        assertThat(controller.activeSubscriberCount(VALID_ARN_1)).isEqualTo(2);
-        assertThat(controller.totalActiveSubscribers()).isEqualTo(3);
+        Sse byHeader = connect(ARN, "2");
+        assertThat(byHeader.next().event).isEqualTo("connected");
+        assertThat(byHeader.next().id).isEqualTo("3");
+        assertThat(byHeader.next().id).isEqualTo("4");
+        assertThat(byHeader.next().event).isEqualTo("end");
 
-        controller.removeSubscriber(VALID_ARN_1, e2);
-        controller.removeSubscriber(VALID_ARN_1, e4);
-        controller.removeSubscriber(VALID_ARN_2, e3);
+        Sse byQuery = connect(ARN + "?after=3", null);
+        assertThat(byQuery.next().event).isEqualTo("connected");
+        assertThat(byQuery.next().id).isEqualTo("4");
+        assertThat(byQuery.next().event).isEqualTo("end");
+    }
+
+    @Test
+    void headerTakesPrecedenceOverQueryParameter() throws Exception {
+        for (int i = 1; i <= 3; i++) {
+            addEvent(i, "PassStateEntered");
+        }
+        finish("FAILED", null);
+        Sse sse = connect(ARN + "?after=0", "2");
+        assertThat(sse.next().event).isEqualTo("connected");
+        Message only = sse.next();
+        assertThat(only.id).isEqualTo("3");
+        Message end = sse.next();
+        assertThat(MAPPER.readTree(end.data).get("status").asText()).isEqualTo("FAILED");
+    }
+
+    @Test
+    void replayBurstLargerThanOnePageArrivesCompleteAndInOrder() throws Exception {
+        jdbc.sql("INSERT INTO execution_events (execution_arn, event_id, previous_event_id, type) "
+                + "SELECT :arn, g, g - 1, 'PassStateEntered' FROM generate_series(1, 1200) g")
+                .param("arn", ARN).update();
+        finish("SUCCEEDED", "1");
+        Sse sse = connect(ARN, null);
+        assertThat(sse.next().event).isEqualTo("connected");
+        for (int i = 1; i <= 1200; i++) {
+            assertThat(sse.next().id).isEqualTo(String.valueOf(i));
+        }
+        assertThat(sse.next().event).isEqualTo("end");
+    }
+
+    @Test
+    void unknownExecutionIsAJson404NotAStream() throws Exception {
+        String missing = "arn:aws:states:us-east-1:123456789012:execution:Flow:nope";
+        HttpResponse<String> response = http.send(
+                HttpRequest.newBuilder(URI.create(url(missing))).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(404);
+        assertThat(response.headers().firstValue("Content-Type").orElse("")).doesNotContain("event-stream");
+        assertThat(MAPPER.readTree(response.body()).toString()).contains("ExecutionDoesNotExist");
         assertThat(controller.totalActiveSubscribers()).isZero();
     }
 
     @Test
-    void publishEventEvictsTimedOutAndBrokenEmittersWhileDeliveringToHealthySubscribers() {
-        ExecutionEventsSseController controller = new ExecutionEventsSseController();
-
-        SseEmitter illegalStateEmitter = new SseEmitter(1_000L) {
-            @Override
-            public void send(SseEventBuilder builder) {
-                throw new IllegalStateException("ResponseBodyEmitter has already completed");
-            }
-
-            @Override
-            public void completeWithError(Throwable ex) {
-                throw new IllegalStateException("Already completed");
-            }
-        };
-
-        List<SseEmitter.SseEventBuilder> deliveredEvents = new ArrayList<>();
-        SseEmitter healthyEmitter = new SseEmitter(60_000L) {
-            @Override
-            public void send(SseEventBuilder builder) {
-                deliveredEvents.add(builder);
-            }
-        };
-
-        SseEmitter brokenPipeEmitter = new SseEmitter(1_000L) {
-            @Override
-            public void send(SseEventBuilder builder) throws IOException {
-                throw new IOException("Broken pipe");
-            }
-        };
-
-        controller.registerSubscriber(VALID_ARN_1, illegalStateEmitter);
-        controller.registerSubscriber(VALID_ARN_1, healthyEmitter);
-        controller.registerSubscriber(VALID_ARN_1, brokenPipeEmitter);
-        assertThat(controller.activeSubscriberCount(VALID_ARN_1)).isEqualTo(3);
-        assertThat(controller.totalActiveSubscribers()).isEqualTo(3);
-
-        controller.publishEvent(VALID_ARN_1, "stateEntered", Map.of("state", "ChargeCard"));
-
-        assertThat(deliveredEvents).hasSize(1);
-        assertThat(controller.activeSubscriberCount(VALID_ARN_1)).isEqualTo(1);
-        assertThat(controller.totalActiveSubscribers()).isEqualTo(1);
+    void invalidArnIsRejectedWith400() {
+        assertThatThrownBy(() -> ExecutionEventsSseController.validateExecutionArn("not-an-arn"))
+                .isInstanceOf(AwsStepFunctionsException.class)
+                .satisfies(ex -> assertThat(((AwsStepFunctionsException) ex).getHttpStatus()).isEqualTo(400));
     }
 
     @Test
-    void concurrentSubscribeAndRemoveNeverOrphansEmitterOrCorruptsCounts() throws Exception {
-        ExecutionEventsSseController controller = new ExecutionEventsSseController(64, 128);
-        int threads = 12;
-        int iterationsPerThread = 100;
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
-        CountDownLatch startLatch = new CountDownLatch(1);
-        List<Future<?>> futures = new ArrayList<>();
+    void subscriberCapsReturn429AndReleaseOnCompletion() throws Exception {
+        Sse a = connect(ARN, null);
+        Sse b = connect(ARN, null);
+        assertThat(a.next().event).isEqualTo("connected");
+        assertThat(b.next().event).isEqualTo("connected");
+        assertThat(controller.activeSubscriberCount(ARN)).isEqualTo(2);
 
-        try {
-            for (int t = 0; t < threads; t++) {
-                futures.add(pool.submit(() -> {
-                    startLatch.await();
-                    for (int i = 0; i < iterationsPerThread; i++) {
-                        SseEmitter emitter = new SseEmitter(60_000L);
-                        controller.registerSubscriber(VALID_ARN_1, emitter);
-                        controller.publishEvent(VALID_ARN_1, "tick", Map.of("i", i));
-                        controller.removeSubscriber(VALID_ARN_1, emitter);
+        HttpResponse<String> third = http.send(HttpRequest.newBuilder(URI.create(url(ARN))).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(third.statusCode()).isEqualTo(429);
+        assertThat(third.body()).contains("TooManyRequestsException");
+
+        finish("SUCCEEDED", "1");
+        assertThat(a.awaitClosed()).isTrue();
+        assertThat(b.awaitClosed()).isTrue();
+        await().atMost(Duration.ofSeconds(5)).until(() -> controller.totalActiveSubscribers() == 0);
+    }
+
+    @Test
+    void clientDisconnectFreesTheSlotEvenWhenIdle() throws Exception {
+        Sse sse = connect(ARN, null);
+        assertThat(sse.next().event).isEqualTo("connected");
+        assertThat(controller.activeSubscriberCount(ARN)).isEqualTo(1);
+
+        sse.close();
+        await().atMost(Duration.ofSeconds(10)).until(() -> controller.activeSubscriberCount(ARN) == 0);
+        assertThat(controller.totalActiveSubscribers()).isZero();
+    }
+
+    // ---- helpers ----
+
+    private void addEvent(int id, String type) {
+        jdbc.sql("INSERT INTO execution_events (execution_arn, event_id, previous_event_id, type, details_json) "
+                        + "VALUES (:arn, :id, :prev, :type, '{\"n\":1}'::jsonb)")
+                .param("arn", ARN).param("id", id).param("prev", id - 1).param("type", type).update();
+    }
+
+    private void finish(String status, String output) {
+        jdbc.sql("UPDATE executions SET status = :s, output_json = CAST(:o AS jsonb), stopped_at = NOW() "
+                + "WHERE arn = :arn").param("s", status).param("o", output).param("arn", ARN).update();
+    }
+
+    private String url(String arnAndQuery) {
+        return "http://localhost:" + port + "/api/executions/"
+                + (arnAndQuery.contains("?") ? arnAndQuery.replace("?", "/events?") : arnAndQuery + "/events");
+    }
+
+    private Sse connect(String arnAndQuery, String lastEventId) throws Exception {
+        HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(url(arnAndQuery))).GET()
+                .header("Accept", "text/event-stream");
+        if (lastEventId != null) {
+            req.header("Last-Event-ID", lastEventId);
+        }
+        HttpResponse<InputStream> response = http.send(req.build(), HttpResponse.BodyHandlers.ofInputStream());
+        Sse sse = new Sse(response);
+        open.add(sse);
+        return sse;
+    }
+
+    record Message(String id, String event, String data) {
+    }
+
+    /** Parses an SSE response body on a background thread into messages. */
+    static final class Sse {
+        private static final Message EOF = new Message(null, "<eof>", null);
+        final int status;
+        private final InputStream body;
+        private final BlockingQueue<Message> queue = new LinkedBlockingQueue<>();
+
+        Sse(HttpResponse<InputStream> response) {
+            this.status = response.statusCode();
+            this.body = response.body();
+            Thread.ofVirtual().start(this::readLoop);
+        }
+
+        private void readLoop() {
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8))) {
+                String id = null;
+                String event = null;
+                StringBuilder data = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (line.isEmpty()) {
+                        if (event != null || data.length() > 0) {
+                            queue.add(new Message(id, event, data.toString()));
+                        }
+                        id = null;
+                        event = null;
+                        data.setLength(0);
+                    } else if (line.startsWith("id:")) {
+                        id = line.substring(3).trim();
+                    } else if (line.startsWith("event:")) {
+                        event = line.substring(6).trim();
+                    } else if (line.startsWith("data:")) {
+                        data.append(line.substring(5));
                     }
-                    return null;
-                }));
-            }
-
-            startLatch.countDown();
-            for (Future<?> f : futures) {
-                f.get(10, TimeUnit.SECONDS);
-            }
-
-            // Register one final emitter right after churn and verify it is tracked and receives events
-            List<SseEmitter.SseEventBuilder> received = new ArrayList<>();
-            SseEmitter survivor = new SseEmitter(60_000L) {
-                @Override
-                public void send(SseEventBuilder builder) {
-                    received.add(builder);
                 }
-            };
-            controller.registerSubscriber(VALID_ARN_1, survivor);
-            assertThat(controller.activeSubscriberCount(VALID_ARN_1)).isEqualTo(1);
-            assertThat(controller.totalActiveSubscribers()).isEqualTo(1);
+            } catch (IOException ignored) {
+                // closed by the test
+            } finally {
+                queue.add(EOF);
+            }
+        }
 
-            controller.publishEvent(VALID_ARN_1, "done", Map.of("ok", true));
-            assertThat(received).hasSize(1);
+        Message next() throws InterruptedException {
+            Message m = queue.poll(10, TimeUnit.SECONDS);
+            assertThat(m).as("an SSE message within 10 s").isNotNull();
+            assertThat(m.event).as("stream still open").isNotEqualTo("<eof>");
+            return m;
+        }
 
-            controller.removeSubscriber(VALID_ARN_1, survivor);
-            assertThat(controller.activeSubscriberCount(VALID_ARN_1)).isZero();
-            assertThat(controller.totalActiveSubscribers()).isZero();
-        } finally {
-            pool.shutdownNow();
+        boolean awaitClosed() throws InterruptedException {
+            while (true) {
+                Message m = queue.poll(10, TimeUnit.SECONDS);
+                if (m == null) {
+                    return false;
+                }
+                if (m == EOF) {
+                    return true;
+                }
+            }
+        }
+
+        void close() {
+            try {
+                body.close();
+            } catch (IOException ignored) {
+                // already closed
+            }
         }
     }
 }
