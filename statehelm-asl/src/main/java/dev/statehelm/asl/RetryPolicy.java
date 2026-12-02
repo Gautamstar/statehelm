@@ -25,19 +25,26 @@ public final class RetryPolicy {
     /**
      * Checks whether {@code errorEquals} matches {@code errorCode} according to ASL semantics.
      *
-     * <p>{@code States.ALL} matches any error; {@code States.TaskFailed} matches any Task error
+     * <p>{@code States.Runtime} is terminal and never matches any {@code Retry} or {@code Catch}
+     * rule. {@code States.ALL} and {@code States.TaskFailed} never match
+     * {@code States.DataLimitExceeded}. {@code States.TaskFailed} matches any other Task error
      * except {@code States.Timeout} and {@code States.Permissions}.
      */
     public boolean matchesError(List<String> errorEquals, String errorCode, boolean isTaskState) {
         if (errorEquals == null || errorEquals.isEmpty() || errorCode == null) {
             return false;
         }
+        if ("States.Runtime".equals(errorCode)) {
+            return false;
+        }
+        boolean isDataLimitExceeded = "States.DataLimitExceeded".equals(errorCode);
         for (String candidate : errorEquals) {
-            if ("States.ALL".equals(candidate)) {
+            if ("States.ALL".equals(candidate) && !isDataLimitExceeded) {
                 return true;
             }
             if ("States.TaskFailed".equals(candidate)
                     && isTaskState
+                    && !isDataLimitExceeded
                     && !"States.Timeout".equals(errorCode)
                     && !"States.Permissions".equals(errorCode)) {
                 return true;

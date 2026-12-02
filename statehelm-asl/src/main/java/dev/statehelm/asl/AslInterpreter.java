@@ -287,7 +287,15 @@ public final class AslInterpreter {
                 task.end(),
                 rawInput,
                 context,
-                (effectiveInput, attemptContext) -> taskInvoker.invoke(task.resource(), effectiveInput, attemptContext));
+                (effectiveInput, attemptContext) -> {
+                    try {
+                        return taskInvoker.invoke(task.resource(), effectiveInput, attemptContext);
+                    } catch (AslRuntimeException ex) {
+                        throw ex;
+                    } catch (RuntimeException ex) {
+                        throw new AslRuntimeException("States.TaskFailed", ex.getMessage(), ex);
+                    }
+                });
     }
 
     private StepOutcome executeParallel(
@@ -384,24 +392,25 @@ public final class AslInterpreter {
             JsonNode rawInput,
             AslContext context,
             StateAction action) {
+        JsonNode inputPathOutput = jsonPathEvaluator.applyInputPath(inputPath, rawInput, context);
         int[] ruleAttempts = new int[retryRules.size()];
         int totalRetries = 0;
 
+        JsonNode stateResult;
+        AslContext finalContext;
         while (true) {
             AslContext attemptContext = totalRetries == 0 ? context : context.withRetryCount(totalRetries);
             try {
-                JsonNode effectiveInput = jsonPathEvaluator.applyInputPath(inputPath, rawInput, attemptContext);
-                if (parameters != null) {
-                    effectiveInput = templateEvaluator.evaluate(parameters, effectiveInput, attemptContext);
-                }
-                JsonNode stateResult = action.run(effectiveInput, attemptContext);
-                if (resultSelector != null) {
-                    stateResult = templateEvaluator.evaluate(resultSelector, stateResult, attemptContext);
-                }
-                JsonNode postResult = jsonPathEvaluator.applyResultPath(resultPath, rawInput, stateResult);
-                JsonNode output = jsonPathEvaluator.applyOutputPath(outputPath, postResult, attemptContext);
-                return end ? StepOutcome.end(output) : StepOutcome.next(next, output);
+                JsonNode effectiveInput = parameters != null
+                        ? templateEvaluator.evaluate(parameters, inputPathOutput, attemptContext)
+                        : inputPathOutput;
+                stateResult = action.run(effectiveInput, attemptContext);
+                finalContext = attemptContext;
+                break;
             } catch (AslRuntimeException ex) {
+                if ("States.Runtime".equals(ex.getErrorCode())) {
+                    throw ex;
+                }
                 int matchedRetryIdx = findMatchingRetryIndex(retryRules, ex.getErrorCode(), isTaskState);
                 if (matchedRetryIdx >= 0 && ruleAttempts[matchedRetryIdx] < retryRules.get(matchedRetryIdx).maxAttempts()) {
                     ruleAttempts[matchedRetryIdx]++;
@@ -420,6 +429,13 @@ public final class AslInterpreter {
                 throw ex;
             }
         }
+
+        if (resultSelector != null) {
+            stateResult = templateEvaluator.evaluate(resultSelector, stateResult, finalContext);
+        }
+        JsonNode postResult = jsonPathEvaluator.applyResultPath(resultPath, rawInput, stateResult);
+        JsonNode output = jsonPathEvaluator.applyOutputPath(outputPath, postResult, finalContext);
+        return end ? StepOutcome.end(output) : StepOutcome.next(next, output);
     }
 
     private int findMatchingRetryIndex(List<RetryRule> rules, String errorCode, boolean isTaskState) {

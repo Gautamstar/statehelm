@@ -54,4 +54,33 @@ class IntrinsicEvaluatorTest {
                 .satisfies(ex -> assertThat(((AslRuntimeException) ex).getErrorCode())
                         .isEqualTo("States.IntrinsicFailure"));
     }
+
+    @Test
+    void rejectsDeeplyNestedIntrinsicsWithoutStackOverflow() throws Exception {
+        JsonNode payload = mapper.readTree("{}");
+        String deep = "States.Array(".repeat(20_000);
+        assertThatThrownBy(() -> intrinsics.evaluate(deep, payload, context))
+                .isInstanceOf(AslRuntimeException.class)
+                .satisfies(ex -> assertThat(((AslRuntimeException) ex).getErrorCode())
+                        .isEqualTo("States.IntrinsicFailure"));
+    }
+
+    @Test
+    void rejectsMathAddOverflowAndInvalidStringToJson() throws Exception {
+        JsonNode payload = mapper.readTree("{\"max\":9223372036854775807,\"blank\":\"   \",\"trailing\":\"{\\\"a\\\":1} garbage\"}");
+        assertThatThrownBy(() -> intrinsics.evaluate("States.MathAdd($.max, 1)", payload, context))
+                .isInstanceOf(AslRuntimeException.class)
+                .satisfies(ex -> assertThat(((AslRuntimeException) ex).getErrorCode())
+                        .isEqualTo("States.IntrinsicFailure"));
+
+        assertThatThrownBy(() -> intrinsics.evaluate("States.StringToJson($.blank)", payload, context))
+                .isInstanceOf(AslRuntimeException.class)
+                .satisfies(ex -> assertThat(((AslRuntimeException) ex).getErrorCode())
+                        .isEqualTo("States.IntrinsicFailure"));
+
+        assertThatThrownBy(() -> intrinsics.evaluate("States.StringToJson($.trailing)", payload, context))
+                .isInstanceOf(AslRuntimeException.class)
+                .satisfies(ex -> assertThat(((AslRuntimeException) ex).getErrorCode())
+                        .isEqualTo("States.IntrinsicFailure"));
+    }
 }

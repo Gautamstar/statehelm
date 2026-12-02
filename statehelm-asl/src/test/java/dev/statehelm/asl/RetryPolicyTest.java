@@ -20,6 +20,13 @@ class RetryPolicyTest {
         assertThat(policy.matchesError(List.of("States.TaskFailed"), "CustomError", false)).isFalse();
         assertThat(policy.matchesError(List.of("CustomA", "CustomB"), "CustomB", true)).isTrue();
         assertThat(policy.matchesError(List.of("CustomA"), "CustomB", true)).isFalse();
+
+        assertThat(policy.matchesError(List.of("States.ALL"), "States.Runtime", true)).isFalse();
+        assertThat(policy.matchesError(List.of("States.TaskFailed"), "States.Runtime", true)).isFalse();
+        assertThat(policy.matchesError(List.of("States.Runtime"), "States.Runtime", true)).isFalse();
+        assertThat(policy.matchesError(List.of("States.ALL"), "States.DataLimitExceeded", true)).isFalse();
+        assertThat(policy.matchesError(List.of("States.TaskFailed"), "States.DataLimitExceeded", true)).isFalse();
+        assertThat(policy.matchesError(List.of("States.DataLimitExceeded"), "States.DataLimitExceeded", true)).isTrue();
     }
 
     @Test
