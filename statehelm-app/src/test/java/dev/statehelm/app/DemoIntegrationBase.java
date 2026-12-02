@@ -9,11 +9,20 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 
-/** Shared Postgres container and a tiny AWS JSON 1.0 client for demo-mode integration tests. */
+/**
+ * Shared Postgres container and a tiny AWS JSON 1.0 client for demo-mode integration tests.
+ *
+ * <p>Every subclass starts its own Spring context with a real engine, and all of them poll the SAME
+ * database. A cached context from an earlier class would keep claiming steps of later tests, and its
+ * demo target policy (bound to its own server port) would refuse the later context's endpoints. So
+ * each class closes its context when it finishes.
+ */
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 abstract class DemoIntegrationBase {
 
     static final PostgreSQLContainer<?> PG = new PostgreSQLContainer<>("postgres:16-alpine");
