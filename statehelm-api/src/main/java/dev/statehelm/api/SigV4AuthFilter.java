@@ -2,6 +2,7 @@ package dev.statehelm.api;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.statehelm.core.error.AwsStepFunctionsException;
+import jakarta.annotation.PostConstruct;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -14,19 +15,25 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Servlet filter enforcing AWS SigV4 authentication on Step Functions RPC endpoints when
- * {@link StatehelmAuthProperties#mode()} is {@link AuthMode#SIGV4}.
+ * Servlet filter enforcing request body size limits in all modes and AWS SigV4 authentication on
+ * Step Functions RPC and SSE endpoints when {@link StatehelmAuthProperties#mode()} is {@link AuthMode#SIGV4}.
  */
 @Component
 public class SigV4AuthFilter extends OncePerRequestFilter {
 
+    private static final Logger log = LoggerFactory.getLogger(SigV4AuthFilter.class);
+
     private final StatehelmAuthProperties authProperties;
     private final SigV4Verifier verifier;
     private final ObjectMapper objectMapper;
+    private final AtomicBoolean devBypassWarningLogged = new AtomicBoolean(false);
 
     public SigV4AuthFilter(
             StatehelmAuthProperties authProperties,
@@ -38,18 +45,29 @@ public class SigV4AuthFilter extends OncePerRequestFilter {
         this.objectMapper = objectMapper;
     }
 
+    @PostConstruct
+    void logStartupAuthModeWarning() {
+        if (authProperties.mode() == AuthMode.DEV_BYPASS && devBypassWarningLogged.compareAndSet(false, true)) {
+            log.warn(
+                    "SECURITY WARNING: statehelm.auth.mode=DEV_BYPASS is active — AWS SigV4 authentication is DISABLED. "
+                            + "Do NOT expose this instance beyond localhost; set STATEHELM_AUTH_MODE=SIGV4 in non-local environments."
+            );
+        }
+    }
+
+    @Override
+    protected void initFilterBean() throws ServletException {
+        super.initFilterBean();
+        logStartupAuthModeWarning();
+    }
+
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        if (authProperties.mode() == AuthMode.DEV_BYPASS) {
-            return true;
-        }
         String path = request.getRequestURI();
-        if (path == null) {
+        if (path == null || path.contains("..")) {
             return false;
         }
-        return path.equals("/actuator")
-                || path.startsWith("/actuator/")
-                || path.startsWith("/api/");
+        return path.equals("/actuator") || path.startsWith("/actuator/");
     }
 
     @Override
@@ -59,12 +77,29 @@ public class SigV4AuthFilter extends OncePerRequestFilter {
             FilterChain filterChain
     ) throws ServletException, IOException {
         AwsJsonProtocol.resolveRequestId(request);
+        int maxBodyBytes = authProperties.maxRequestBodyBytes();
 
         BoundedCachedBodyRequestWrapper wrappedRequest;
         try {
-            wrappedRequest = new BoundedCachedBodyRequestWrapper(request);
-            SigV4Verifier.SigV4Request sigV4Request = toSigV4Request(wrappedRequest);
-            verifier.verify(sigV4Request);
+            if (authProperties.mode() == AuthMode.SIGV4) {
+                Map<String, List<String>> headers = extractHeaders(request);
+                SigV4Verifier.VerifiedPreamble preamble = verifier.verifyHeaders(
+                        request.getMethod(),
+                        request.getRequestURI(),
+                        request.getQueryString(),
+                        headers
+                );
+                if (request.getContentLengthLong() > maxBodyBytes) {
+                    throw BoundedCachedBodyRequestWrapper.payloadTooLarge(maxBodyBytes);
+                }
+                wrappedRequest = new BoundedCachedBodyRequestWrapper(request, maxBodyBytes);
+                verifier.verifyPayloadAndSignature(preamble, wrappedRequest.getCachedBody());
+            } else {
+                if (request.getContentLengthLong() > maxBodyBytes) {
+                    throw BoundedCachedBodyRequestWrapper.payloadTooLarge(maxBodyBytes);
+                }
+                wrappedRequest = new BoundedCachedBodyRequestWrapper(request, maxBodyBytes);
+            }
         } catch (AwsStepFunctionsException ex) {
             AwsJsonProtocol.writeServletError(
                     request,
@@ -80,7 +115,7 @@ public class SigV4AuthFilter extends OncePerRequestFilter {
         filterChain.doFilter(wrappedRequest, response);
     }
 
-    private static SigV4Verifier.SigV4Request toSigV4Request(BoundedCachedBodyRequestWrapper request) {
+    private static Map<String, List<String>> extractHeaders(HttpServletRequest request) {
         Map<String, List<String>> headers = new LinkedHashMap<>();
         Enumeration<String> headerNames = request.getHeaderNames();
         if (headerNames != null) {
@@ -102,13 +137,6 @@ public class SigV4AuthFilter extends OncePerRequestFilter {
                 headers.put("host", List.of(fallbackHost));
             }
         }
-
-        return new SigV4Verifier.SigV4Request(
-                request.getMethod(),
-                request.getRequestURI(),
-                request.getQueryString(),
-                headers,
-                request.getCachedBody()
-        );
+        return headers;
     }
 }

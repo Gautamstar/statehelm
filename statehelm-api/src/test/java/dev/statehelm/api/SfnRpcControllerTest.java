@@ -28,15 +28,17 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -57,9 +59,11 @@ class SfnRpcControllerTest {
         @TestConfiguration
         static class EchoConfig {
             @Bean
-            @Primary
             SfnRpcHandler testRpcHandler(ObjectMapper objectMapper) {
                 return (action, requestBody) -> {
+                    if (requestBody != null && requestBody.path("triggerInternalError").asBoolean(false)) {
+                        throw new IllegalStateException("Sensitive internal database crash details");
+                    }
                     ObjectNode out = objectMapper.createObjectNode();
                     out.put("action", action.actionName());
                     out.set("receivedBody", requestBody);
@@ -90,6 +94,72 @@ class SfnRpcControllerTest {
 
             String requestId = result.getResponse().getHeader("x-amzn-RequestId");
             assertThat(UUID.fromString(requestId)).isNotNull();
+        }
+
+        @Test
+        void acceptApplicationJsonOnPostSucceedsWithout406AndReturnsAmzJsonContentType() throws Exception {
+            mockMvc.perform(post("/")
+                            .contentType("application/x-amz-json-1.0")
+                            .accept(MediaType.APPLICATION_JSON)
+                            .header("X-Amz-Target", SfnAction.LIST_STATE_MACHINES.targetHeader())
+                            .content("{\"maxResults\":5}"))
+                    .andExpect(status().isOk())
+                    .andExpect(header().exists("x-amzn-RequestId"))
+                    .andExpect(content().contentTypeCompatibleWith("application/x-amz-json-1.0"))
+                    .andExpect(jsonPath("$.action").value("ListStateMachines"))
+                    .andExpect(jsonPath("$.receivedBody.maxResults").value(5));
+        }
+
+        @Test
+        void unexpectedExceptionReturns500InternalFailureWithoutLeakingDetails() throws Exception {
+            MvcResult result = mockMvc.perform(post("/")
+                            .contentType("application/x-amz-json-1.0")
+                            .header("X-Amz-Target", SfnAction.LIST_STATE_MACHINES.targetHeader())
+                            .content("{\"triggerInternalError\":true}"))
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(header().exists("x-amzn-RequestId"))
+                    .andExpect(content().contentTypeCompatibleWith("application/x-amz-json-1.0"))
+                    .andExpect(jsonPath("$.__type").value("InternalFailure"))
+                    .andExpect(jsonPath("$.message").value("Internal server error"))
+                    .andReturn();
+
+            assertThat(result.getResponse().getContentAsString()).doesNotContain("Sensitive internal");
+        }
+
+        @Test
+        void unknownResourceReturns404AwsErrorInsteadOf500() throws Exception {
+            mockMvc.perform(get("/unknown-route"))
+                    .andExpect(status().isNotFound())
+                    .andExpect(header().exists("x-amzn-RequestId"))
+                    .andExpect(content().contentTypeCompatibleWith("application/x-amz-json-1.0"))
+                    .andExpect(jsonPath("$.__type").value("UnknownOperationException"));
+        }
+
+        @Test
+        void devBypassRejectsOversizedBodyOver1MbWith413AwsJsonError() throws Exception {
+            byte[] oversized = new byte[BoundedCachedBodyRequestWrapper.DEFAULT_MAX_BODY_BYTES + 1];
+
+            mockMvc.perform(post("/")
+                            .contentType("application/x-amz-json-1.0")
+                            .header("X-Amz-Target", SfnAction.CREATE_STATE_MACHINE.targetHeader())
+                            .content(oversized))
+                    .andExpect(status().isPayloadTooLarge())
+                    .andExpect(header().exists("x-amzn-RequestId"))
+                    .andExpect(content().contentTypeCompatibleWith("application/x-amz-json-1.0"))
+                    .andExpect(jsonPath("$.__type").value("ValidationException"));
+        }
+
+        @Test
+        @ExtendWith(OutputCaptureExtension.class)
+        void logsStartupWarningWhenDevBypassIsActive(CapturedOutput output) {
+            SigV4AuthFilter freshFilter = new SigV4AuthFilter(
+                    StatehelmAuthProperties.defaults(),
+                    new SigV4Verifier(StatehelmAuthProperties.defaults(), Clock.systemUTC()),
+                    new ObjectMapper()
+            );
+            freshFilter.logStartupAuthModeWarning();
+
+            assertThat(output.getOut()).contains("DEV_BYPASS");
         }
 
         @Test
@@ -147,7 +217,7 @@ class SfnRpcControllerTest {
         }
 
         @Test
-        void executionEventsSseEndpointReturnsEventStreamAndRegistersSubscriber() throws Exception {
+        void executionEventsSseEndpointReturnsEventStreamAndRejectsInvalidArn() throws Exception {
             String arn = "arn:aws:states:us-east-1:000000000000:execution:OrderFlow:run-1";
 
             MvcResult result = mockMvc.perform(get("/api/executions/{arn}/events", arn))
@@ -163,6 +233,13 @@ class SfnRpcControllerTest {
                     .contains("\"executionArn\":\"" + arn + "\"")
                     .contains("event:stateEntered")
                     .contains("\"state\":\"ValidateOrder\"");
+
+            mockMvc.perform(get("/api/executions/{arn}/events", "arn:aws:states:us-east-1:000:execution:sm:e1")
+                            .accept(MediaType.TEXT_EVENT_STREAM))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(header().exists("x-amzn-RequestId"))
+                    .andExpect(content().contentTypeCompatibleWith("application/x-amz-json-1.0"))
+                    .andExpect(jsonPath("$.__type").value("InvalidArn"));
         }
     }
 
@@ -246,13 +323,11 @@ class SfnRpcControllerTest {
         @TestConfiguration
         static class SigV4TestConfig {
             @Bean
-            @Primary
             Clock fixedClock() {
                 return Clock.fixed(FIXED_TIME, ZoneOffset.UTC);
             }
 
             @Bean
-            @Primary
             SfnRpcHandler okHandler(ObjectMapper objectMapper) {
                 return (action, requestBody) -> {
                     ObjectNode node = objectMapper.createObjectNode();
@@ -350,23 +425,106 @@ class SfnRpcControllerTest {
         }
 
         @Test
-        void skipsActuatorAndSseEndpointsWithoutSigV4Headers() throws Exception {
+        void exemptsActuatorWhileRequiringSigV4AndValidArnOnSseEndpoint() throws Exception {
             mockMvc.perform(get("/actuator/health"))
                     .andExpect(status().isOk());
 
-            mockMvc.perform(get("/api/executions/{arn}/events", "arn:aws:states:us-east-1:000:execution:sm:e1"))
+            String validArn = "arn:aws:states:us-east-1:000000000000:execution:sm:e1";
+            String ssePath = "/api/executions/" + validArn + "/events";
+
+            // Unsigned SSE request -> 403 MissingAuthenticationTokenException
+            mockMvc.perform(get(URI.create(ssePath)))
+                    .andExpect(status().isForbidden())
+                    .andExpect(header().exists("x-amzn-RequestId"))
+                    .andExpect(content().contentTypeCompatibleWith("application/x-amz-json-1.0"))
+                    .andExpect(jsonPath("$.__type").value("MissingAuthenticationTokenException"));
+
+            // Signed SSE request with valid ARN -> 200 text/event-stream
+            SigV4Verifier.SigV4Request signedSse = SigV4TestSigner.signRequest(
+                    "GET",
+                    ssePath,
+                    null,
+                    Map.of("Host", List.of("localhost")),
+                    new byte[0],
+                    ACCESS_KEY,
+                    SECRET_KEY,
+                    "us-east-1",
+                    "states",
+                    FIXED_TIME
+            );
+            MockHttpServletRequestBuilder signedSseBuilder = get(URI.create(ssePath));
+            signedSse.headers().forEach((name, values) -> values.forEach(v -> signedSseBuilder.header(name, v)));
+
+            mockMvc.perform(signedSseBuilder)
                     .andExpect(status().isOk())
                     .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM));
+
+            // Signed SSE request with invalid ARN -> 400 InvalidArn
+            String invalidSsePath = "/api/executions/arn:aws:states:us-east-1:000:execution:sm:e1/events";
+            SigV4Verifier.SigV4Request signedBadArn = SigV4TestSigner.signRequest(
+                    "GET",
+                    invalidSsePath,
+                    null,
+                    Map.of("Host", List.of("localhost")),
+                    new byte[0],
+                    ACCESS_KEY,
+                    SECRET_KEY,
+                    "us-east-1",
+                    "states",
+                    FIXED_TIME
+            );
+            MockHttpServletRequestBuilder badArnBuilder = get(URI.create(invalidSsePath));
+            signedBadArn.headers().forEach((name, values) -> values.forEach(v -> badArnBuilder.header(name, v)));
+
+            mockMvc.perform(badArnBuilder)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(header().exists("x-amzn-RequestId"))
+                    .andExpect(content().contentTypeCompatibleWith("application/x-amz-json-1.0"))
+                    .andExpect(jsonPath("$.__type").value("InvalidArn"));
         }
 
         @Test
-        void rejectsOversizedRequestBodyCleanly() throws Exception {
+        void rejectsUnsignedOversizedRequestWith403AndSignedOversizedRequestWith413() throws Exception {
             byte[] oversized = new byte[BoundedCachedBodyRequestWrapper.DEFAULT_MAX_BODY_BYTES + 1024];
+
+            // Unsigned >1 MB request fails pre-auth with 403 MissingAuthenticationTokenException
             mockMvc.perform(post("/")
                             .contentType("application/x-amz-json-1.0")
                             .header("Host", "localhost")
                             .header("X-Amz-Target", SfnAction.CREATE_STATE_MACHINE.targetHeader())
                             .content(oversized))
+                    .andExpect(status().isForbidden())
+                    .andExpect(header().exists("x-amzn-RequestId"))
+                    .andExpect(content().contentTypeCompatibleWith("application/x-amz-json-1.0"))
+                    .andExpect(jsonPath("$.__type").value("MissingAuthenticationTokenException"));
+
+            // Signed >1 MB request passes pre-auth headers and is rejected with 413 ValidationException
+            SigV4Verifier.SigV4Request signedOversized = SigV4TestSigner.signRequest(
+                    "POST",
+                    "/",
+                    null,
+                    Map.of(
+                            "Host", List.of("localhost"),
+                            "Content-Type", List.of("application/x-amz-json-1.0"),
+                            "X-Amz-Target", List.of(SfnAction.CREATE_STATE_MACHINE.targetHeader())
+                    ),
+                    oversized,
+                    ACCESS_KEY,
+                    SECRET_KEY,
+                    "us-east-1",
+                    "states",
+                    FIXED_TIME
+            );
+            MockHttpServletRequestBuilder signedOversizedBuilder = post("/")
+                    .contentType("application/x-amz-json-1.0")
+                    .content(oversized);
+            signedOversized.headers().forEach((name, values) -> {
+                if (!"content-type".equalsIgnoreCase(name)) {
+                    values.forEach(v -> signedOversizedBuilder.header(name, v));
+                }
+            });
+
+            mockMvc.perform(signedOversizedBuilder)
                     .andExpect(status().isPayloadTooLarge())
                     .andExpect(header().exists("x-amzn-RequestId"))
                     .andExpect(content().contentTypeCompatibleWith("application/x-amz-json-1.0"))

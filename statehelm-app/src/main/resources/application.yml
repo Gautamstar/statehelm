@@ -1,5 +1,8 @@
 server:
+  address: ${STATEHELM_BIND_ADDRESS:127.0.0.1}
   port: 8080
+  tomcat:
+    connection-timeout: 15s
 
 spring:
   application:
