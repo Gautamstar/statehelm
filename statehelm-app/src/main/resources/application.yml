@@ -33,3 +33,13 @@ statehelm:
   sqs:
     enabled: ${STATEHELM_SQS_ENABLED:false}
     endpoint: ${STATEHELM_SQS_ENDPOINT:}
+  # Demo mode (public sandbox). Off by default; with it off nothing below has any effect.
+  # allow-anonymous: the public deploy runs auth.mode=DEV_BYPASS because the Studio UI has no SigV4
+  # credentials. Demo mode refuses DEV_BYPASS unless this is set explicitly, so it can never be
+  # inherited by accident; protection comes from the demo guards (allowlisted targets, rate limits, caps, TTL purge).
+  demo:
+    enabled: ${STATEHELM_DEMO_ENABLED:false}
+    allow-anonymous: ${STATEHELM_DEMO_ALLOW_ANONYMOUS:false}
+    trust-cf-header: ${STATEHELM_DEMO_TRUST_CF_HEADER:false}
+    allowed-hosts: ${STATEHELM_DEMO_ALLOWED_HOSTS:}
+    ttl: ${STATEHELM_DEMO_TTL:1h}

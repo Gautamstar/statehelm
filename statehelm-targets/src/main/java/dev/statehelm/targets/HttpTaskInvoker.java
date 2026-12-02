@@ -55,6 +55,8 @@ public final class HttpTaskInvoker implements TaskInvoker {
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final int maxResponseBytes;
     private final ObjectMapper objectMapper;
+    private final DemoTargetPolicy demoPolicy;
+    private final CloseableHttpClient loopbackClient;
 
     public HttpTaskInvoker(SsrfGuard ssrfGuard) {
         this(ssrfGuard, DEFAULT_MAX_RESPONSE_BYTES, new ObjectMapper());
@@ -65,6 +67,20 @@ public final class HttpTaskInvoker implements TaskInvoker {
     }
 
     public HttpTaskInvoker(SsrfGuard ssrfGuard, int maxResponseBytes, ObjectMapper objectMapper) {
+        this(ssrfGuard, maxResponseBytes, objectMapper, null);
+    }
+
+    /**
+     * @param demoPolicy when non-null (demo mode), every target is checked against it before any
+     *     DNS lookup, and only its own-endpoint decision may use the loopback-only client
+     */
+    public HttpTaskInvoker(
+            SsrfGuard ssrfGuard,
+            int maxResponseBytes,
+            ObjectMapper objectMapper,
+            DemoTargetPolicy demoPolicy) {
+        this.demoPolicy = demoPolicy;
+        this.loopbackClient = demoPolicy == null ? null : buildLoopbackClient();
         this.ssrfGuard = Objects.requireNonNull(ssrfGuard, "ssrfGuard must not be null");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         if (maxResponseBytes <= 0) {
@@ -90,6 +106,42 @@ public final class HttpTaskInvoker implements TaskInvoker {
                 .disableAutomaticRetries()
                 .disableCookieManagement()
                 .build();
+    }
+
+    /** Client whose resolver can only ever answer for the literal {@code 127.0.0.1}. */
+    private static CloseableHttpClient buildLoopbackClient() {
+        HttpClientConnectionManager connectionManager =
+                PoolingHttpClientConnectionManagerBuilder.create()
+                        .setDnsResolver(new LoopbackOnlyDnsResolver())
+                        .setDefaultConnectionConfig(
+                                ConnectionConfig.custom()
+                                        .setConnectTimeout(Timeout.of(DEFAULT_TIMEOUT))
+                                        .build())
+                        .build();
+        return HttpClients.custom()
+                .setConnectionManager(connectionManager)
+                .disableRedirectHandling()
+                .disableAutomaticRetries()
+                .disableCookieManagement()
+                .build();
+    }
+
+    /** Resolves only {@link DemoTargetPolicy#SELF_HOST}; any other name fails to resolve. */
+    private static final class LoopbackOnlyDnsResolver implements DnsResolver {
+        @Override
+        public java.net.InetAddress[] resolve(String host) throws UnknownHostException {
+            if (!DemoTargetPolicy.SELF_HOST.equals(host)) {
+                throw new UnknownHostException("not a demo loopback host: " + host);
+            }
+            return new java.net.InetAddress[] {
+                java.net.InetAddress.getByAddress(new byte[] {127, 0, 0, 1})
+            };
+        }
+
+        @Override
+        public String resolveCanonicalHostname(String host) {
+            return host;
+        }
     }
 
     /** {@link DnsResolver} that validates every resolved address with the {@link SsrfGuard}. */
@@ -137,11 +189,26 @@ public final class HttpTaskInvoker implements TaskInvoker {
                     ERROR_TASK_FAILED, "Unsupported URI scheme: " + uri.getScheme());
         }
 
-        try {
-            ssrfGuard.resolveAndValidate(uri);
-        } catch (SsrfBlockedException e) {
-            return new InvocationResult.Failure(ERROR_TASK_FAILED, e.getMessage());
+        CloseableHttpClient client = httpClient;
+        if (demoPolicy != null) {
+            DemoTargetPolicy.Decision decision = demoPolicy.evaluate(uri);
+            if (decision == DemoTargetPolicy.Decision.DENY) {
+                return new InvocationResult.Failure(
+                        ERROR_TASK_FAILED, DemoTargetPolicy.DENIED_MESSAGE);
+            }
+            uri = uri.normalize();
+            if (decision == DemoTargetPolicy.Decision.SELF_LOOPBACK) {
+                client = loopbackClient;
+            }
         }
+        if (client == httpClient) {
+            try {
+                ssrfGuard.resolveAndValidate(uri);
+            } catch (SsrfBlockedException e) {
+                return new InvocationResult.Failure(ERROR_TASK_FAILED, e.getMessage());
+            }
+        }
+        final CloseableHttpClient chosenClient = client;
 
         String requestBody;
         try {
@@ -170,7 +237,7 @@ public final class HttpTaskInvoker implements TaskInvoker {
         Future<InvocationResult> future =
                 executor.submit(
                         () ->
-                                httpClient.execute(
+                                chosenClient.execute(
                                         post,
                                         response ->
                                                 handleResponse(response, request.taskToken() != null)));
