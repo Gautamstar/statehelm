@@ -342,7 +342,7 @@ final class StateExecutor {
         JsonNode effective = s.parameters() != null ? templates.evaluate(s.parameters(), in, ctx) : in;
         lease.extend(timeout);
         if (waitForToken) {
-            tokens.register(token, c.jobId(), c.executionArn(), timeout);
+            tokens.register(token, c.jobId(), c.executionArn(), timeout, heartbeatInterval(s, in, ctx));
         }
         String resource = waitForToken
                 ? s.resource().substring(0, s.resource().length() - WAIT_FOR_TOKEN.length())
@@ -375,6 +375,30 @@ final class StateExecutor {
         } catch (AslRuntimeException e) {
             return onError(c, e.getErrorCode(), e.getCauseMessage());
         }
+    }
+
+    /** The state's HeartbeatSeconds (or HeartbeatSecondsPath) as a duration, or null when it has none. */
+    Duration heartbeatInterval(TaskState s, JsonNode in, AslContext ctx) {
+        if (s.heartbeatSeconds() != null) {
+            return Duration.ofSeconds(s.heartbeatSeconds());
+        }
+        if (s.heartbeatSecondsPath() != null) {
+            JsonNode n = jsonPath.evaluate(s.heartbeatSecondsPath(), in, ctx);
+            if (!n.isIntegralNumber() || n.asLong() <= 0) {
+                throw new AslRuntimeException("States.Runtime", "HeartbeatSecondsPath must resolve to a positive integer");
+            }
+            return Duration.ofSeconds(n.asLong());
+        }
+        return null;
+    }
+
+    /** Heartbeat interval of a step's task state evaluated against its own input, or null. */
+    Duration heartbeatInterval(StepContext c) {
+        if (!(c.state() instanceof TaskState s)) {
+            return null;
+        }
+        AslContext ctx = c.aslContext();
+        return heartbeatInterval(s, jsonPath.applyInputPath(s.inputPath(), c.input(), ctx), ctx);
     }
 
     private Duration taskTimeout(TaskState s, JsonNode in, AslContext ctx) {
