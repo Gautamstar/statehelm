@@ -37,7 +37,7 @@ Name: Statehelm. License: Apache-2.0. Must carry the non-affiliation note (see N
 
 ## Evidence on Hand
 - Crash-recovery test, repeatable with `tests/chaos/run.sh`: 200 executions across 3 replicas, 8 SIGKILLs, 200 succeeded, 0 lost transitions, 0 duplicate events.
-- 37 boto3 conformance tests, about 280 JUnit tests, 17 UI tests, CI green on every push.
+- 37 boto3 conformance tests, about 380 JUnit tests, 17 UI tests, CI green on every push.
 - Benchmark (`bench/results/RESULTS.md`), one run per row on an M4 Pro laptop with everything co-located, high run-to-run variance: Pass-only 374 transitions/s on 1 replica and 851 on 3; Task 234 and 394; p99 between 544 and 1082 ms. No other engine was measured, so no comparison numbers may appear.
 - Real screenshots of Studio in `ui/docs/` (Choice machine mid-run and finished).
 - Design documents in `docs/` (architecture, design decisions, testing).
