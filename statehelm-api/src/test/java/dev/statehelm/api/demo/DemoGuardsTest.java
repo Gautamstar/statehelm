@@ -14,7 +14,10 @@ import dev.statehelm.api.AuthMode;
 import dev.statehelm.core.api.SfnAction;
 import dev.statehelm.core.api.SfnRpcHandler;
 import dev.statehelm.core.error.AwsStepFunctionsException;
+import java.util.Collections;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -73,11 +76,11 @@ class DemoGuardsTest {
     @Test
     void rejectsMoreThanTenParallelBranchesAndMapItemsOverTwenty() {
         String branch = "{\"StartAt\":\"P\",\"States\":{\"P\":{\"Type\":\"Pass\",\"End\":true}}}";
-        String eleven = String.join(",", java.util.Collections.nCopies(11, branch));
+        String eleven = String.join(",", Collections.nCopies(11, branch));
         assertRejected(machine("\"A\":{\"Type\":\"Parallel\",\"End\":true,\"Branches\":[" + eleven + "]}"),
                 "10 Parallel branches");
-        String items = java.util.stream.IntStream.range(0, 21).mapToObj(String::valueOf)
-                .collect(java.util.stream.Collectors.joining(","));
+        String items = IntStream.range(0, 21).mapToObj(String::valueOf)
+                .collect(Collectors.joining(","));
         assertRejected(machine("\"A\":{\"Type\":\"Map\",\"End\":true,\"Items\":[" + items
                 + "],\"ItemProcessor\":{\"StartAt\":\"P\",\"States\":{\"P\":{\"Type\":\"Pass\",\"End\":true}}}}"),
                 "20 Map items");
@@ -115,8 +118,8 @@ class DemoGuardsTest {
         defs.checkInput("{\"a\":[1,2,3]}");
         assertThatThrownBy(() -> defs.checkInput("{\"x\":\"" + "y".repeat(65_600) + "\"}"))
                 .isInstanceOf(AwsStepFunctionsException.class).hasMessageContaining("65536");
-        String long21 = java.util.stream.IntStream.range(0, 21).mapToObj(String::valueOf)
-                .collect(java.util.stream.Collectors.joining(","));
+        String long21 = IntStream.range(0, 21).mapToObj(String::valueOf)
+                .collect(Collectors.joining(","));
         assertThatThrownBy(() -> defs.checkInput("{\"deep\":{\"list\":[" + long21 + "]}}"))
                 .isInstanceOf(AwsStepFunctionsException.class).hasMessageContaining("20 array items");
     }

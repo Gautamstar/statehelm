@@ -9,7 +9,9 @@ import dev.statehelm.api.ExecutionCommands;
 import dev.statehelm.core.error.AwsStepFunctionsException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -163,8 +165,8 @@ public class ExecutionStore {
         if (after != null) {
             spec = spec.param("ts", Timestamp.from(after.timestamp())).param("after", after.arn());
         }
-        List<ObjectNode> rows = new java.util.ArrayList<>();
-        List<Instant> starts = new java.util.ArrayList<>();
+        List<ObjectNode> rows = new ArrayList<>();
+        List<Instant> starts = new ArrayList<>();
         spec.query(rs -> {
             ObjectNode n = mapper.createObjectNode();
             n.put("executionArn", rs.getString("arn")).put("stateMachineArn", rs.getString("state_machine_arn"))
@@ -233,7 +235,7 @@ public class ExecutionStore {
     }
 
     /** Returns {@code {status, output?, error?, cause?}} for an execution, or empty when it does not exist. */
-    public java.util.Optional<ObjectNode> outcome(String arn) {
+    public Optional<ObjectNode> outcome(String arn) {
         return jdbc.sql("SELECT status, output_json::text AS output, error, cause FROM executions WHERE arn = :arn")
                 .param("arn", arn).query((rs, i) -> {
                     ObjectNode n = mapper.createObjectNode().put("status", rs.getString("status"));

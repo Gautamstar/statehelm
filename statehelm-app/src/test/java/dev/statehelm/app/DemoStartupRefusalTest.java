@@ -3,6 +3,8 @@ package dev.statehelm.app;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -12,12 +14,12 @@ import org.springframework.context.ConfigurableApplicationContext;
 class DemoStartupRefusalTest extends DemoIntegrationBase {
 
     private ConfigurableApplicationContext run(String... extra) {
-        java.util.List<String> args = new java.util.ArrayList<>(java.util.List.of(
+        List<String> args = new ArrayList<>(List.of(
                 "--server.port=0", "--statehelm.demo.enabled=true",
                 "--spring.datasource.url=" + PG.getJdbcUrl(),
                 "--spring.datasource.username=" + PG.getUsername(),
                 "--spring.datasource.password=" + PG.getPassword()));
-        args.addAll(java.util.List.of(extra));
+        args.addAll(List.of(extra));
         return new SpringApplicationBuilder(StatehelmApplication.class).web(WebApplicationType.NONE)
                 .run(args.toArray(String[]::new));
     }

@@ -1,11 +1,12 @@
 package dev.statehelm.engine;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.statehelm.core.asl.MapState;
 import dev.statehelm.core.asl.ParallelState;
 import dev.statehelm.core.asl.TaskState;
-import com.fasterxml.jackson.databind.node.ArrayNode;
+import java.sql.Timestamp;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -236,7 +237,7 @@ final class TransitionService {
                             retry_state = CAST(:rs AS jsonb), updated_at = NOW()
                         WHERE id = :id AND status = :st AND attempt = :att
                         """)
-                .param("at", java.sql.Timestamp.from(d.availableAt()))
+                .param("at", Timestamp.from(d.availableAt()))
                 .param("rs", Json.write(rs))
                 .param("id", c.jobId())
                 .param("st", c.status())

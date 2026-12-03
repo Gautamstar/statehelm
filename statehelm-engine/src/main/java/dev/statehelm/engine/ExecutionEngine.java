@@ -4,8 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.statehelm.asl.RetryPolicy;
 import dev.statehelm.targets.TaskInvoker;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import javax.sql.DataSource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
@@ -21,7 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public final class ExecutionEngine implements AutoCloseable {
 
     /** Handle for a started execution. */
-    public record StartedExecution(String executionArn, java.time.Instant startDate) {}
+    public record StartedExecution(String executionArn, Instant startDate) {}
 
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
@@ -120,7 +123,7 @@ public final class ExecutionEngine implements AutoCloseable {
                 .orElseThrow(() -> new EngineException("StateMachineDoesNotExist", "State machine does not exist: " + smArn));
         String startAt = steps.startState(revision);
         String arn = pinnedArn != null ? pinnedArn : smArn.replace(":stateMachine:", ":execution:") + ":" + name;
-        java.time.Instant started = jdbc.sql("""
+        Instant started = jdbc.sql("""
                         INSERT INTO executions (arn, state_machine_arn, revision_id, name, input_json)
                         VALUES (:arn, :sm, :rev, :name, CAST(:in AS jsonb))
                         RETURNING started_at
@@ -198,7 +201,7 @@ public final class ExecutionEngine implements AutoCloseable {
      * result is recorded on the step and applied by {@code TransitionService.awaitToken} in the
      * transaction that would otherwise park it. The execution row is locked first, like every writer.
      */
-    private void resolveToken(String token, String newStatus, java.util.function.Function<StepContext, Outcome> outcome,
+    private void resolveToken(String token, String newStatus, Function<StepContext, Outcome> outcome,
             ObjectNode early) {
         tx.executeWithoutResult(status -> {
             String arn = jdbc.sql("SELECT execution_arn FROM task_tokens WHERE token = :t").param("t", token)
@@ -243,7 +246,7 @@ public final class ExecutionEngine implements AutoCloseable {
      * @return the stop time
      * @throws EngineException {@code ExecutionDoesNotExist}
      */
-    public java.time.Instant stopExecution(String executionArn, String error, String cause) {
+    public Instant stopExecution(String executionArn, String error, String cause) {
         return tx.execute(status -> {
             String current = jdbc.sql("SELECT status FROM executions WHERE arn = :a FOR UPDATE")
                     .param("a", executionArn).query(String.class).optional()
@@ -258,7 +261,7 @@ public final class ExecutionEngine implements AutoCloseable {
 
     /** A snapshot of an execution row. */
     public record ExecutionResult(String executionArn, String stateMachineArn, String name, String status,
-            java.time.Instant startDate, java.time.Instant stopDate, String input, String output, String error,
+            Instant startDate, Instant stopDate, String input, String output, String error,
             String cause) {}
 
     /** Reads an execution row. */
@@ -274,7 +277,7 @@ public final class ExecutionEngine implements AutoCloseable {
                 .optional();
     }
 
-    private static final java.time.Duration SYNC_MAX_WAIT = java.time.Duration.ofMinutes(5);
+    private static final Duration SYNC_MAX_WAIT = Duration.ofMinutes(5);
 
     /**
      * Waits until the execution is terminal, polling its row. The wait is bounded by the state machine's
@@ -283,12 +286,12 @@ public final class ExecutionEngine implements AutoCloseable {
      * @throws EngineException {@code ExecutionDoesNotExist}
      */
     public ExecutionResult awaitCompletion(String executionArn) throws InterruptedException {
-        java.time.Duration bound = jdbc.sql("""
+        Duration bound = jdbc.sql("""
                         SELECT (r.definition_json->>'TimeoutSeconds')::bigint FROM executions e
                         JOIN state_machine_revisions r ON r.revision_id = e.revision_id WHERE e.arn = :a
                         """)
                 .param("a", executionArn).query(Long.class).optional()
-                .map(java.time.Duration::ofSeconds).orElse(SYNC_MAX_WAIT);
+                .map(Duration::ofSeconds).orElse(SYNC_MAX_WAIT);
         long deadline = System.nanoTime() + bound.toNanos();
         while (true) {
             ExecutionResult r = describeExecution(executionArn)

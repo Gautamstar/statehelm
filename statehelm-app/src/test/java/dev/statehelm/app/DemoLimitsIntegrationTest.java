@@ -2,6 +2,7 @@ package dev.statehelm.app;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -114,7 +115,7 @@ class DemoLimitsIntegrationTest extends DemoIntegrationBase {
             HttpRequest req = HttpRequest.newBuilder(URI.create(base() + "/api/executions/" + arn + "/events"))
                     .header("CF-Connecting-IP", client).GET().build();
             // the stream may stay open when admitted, so read only the headers and close it
-            HttpResponse<java.io.InputStream> res = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
+            HttpResponse<InputStream> res = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
             statuses.add(res.statusCode());
             if (res.statusCode() == 400) {
                 lastBody = new String(res.body().readAllBytes());
