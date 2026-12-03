@@ -162,7 +162,7 @@ cd ui && npm ci && npm test        # UI unit tests
 - About 280 JUnit tests across the modules.
 - A 37-test `boto3` conformance suite (`tests/boto3-compat/`) that runs against the built application.
 - A crash-recovery test: 200 executions across 3 replicas with 8 `SIGKILL`s ended with all 200 succeeded, no lost transitions, no duplicate events and no stuck steps.
-- CI runs the Java tests, the `boto3` suite and the crash-recovery test on every push.
+- CI runs the Java tests, the `boto3` suite, the crash-recovery test, the UI build and tests, and a Docker image build with a smoke test on every push.
 
 ## Configuration
 
@@ -187,7 +187,7 @@ Metrics are exposed at `/actuator/prometheus`.
 
 - Published state machine versions are not supported. `ListStateMachineVersions` always returns an empty list, and `publish` and `versionDescription` on `CreateStateMachine` are ignored.
 - `traceHeader` on `StartExecution` is accepted and dropped.
-- SQS support has not been tested against a real queue.
+- SQS is tested against ElasticMQ, an SQS-compatible server, but not against AWS SQS itself.
 - Demo-mode execution caps are enforced per process, so several replicas could slightly exceed them.
 - The Cloudflare Tunnel deployment in `docs/deploy.md` has not been tested end to end.
 

@@ -25,7 +25,7 @@ Visitors arrive from GitHub, a resume or a link shared by the author. The reposi
 
 ## Capabilities and Constraints
 - 19 Step Functions RPC actions, eight ASL state types (Map inline with MaxConcurrency), JSONPath data flow, six States.* intrinsics, Retry, Catch, timeouts, heartbeats and `.waitForTaskToken`.
-- HTTP and HTTPS task targets with an SSRF guard that validates inside the HTTP client's DNS lookup; SQS through an optional adapter (untested against a real queue).
+- HTTP and HTTPS task targets with an SSRF guard that validates inside the HTTP client's DNS lookup; SQS through an optional adapter (tested against ElasticMQ, not against AWS SQS itself).
 - At-least-once step execution: task targets must tolerate a repeated call.
 - Not supported: distributed S3 Map, JSONata, activity polling, the 200+ native AWS integrations. Published state machine versions are not supported.
 - Young project (0.1), not run under production load.
