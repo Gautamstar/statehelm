@@ -15,7 +15,7 @@ Two audiences of equal weight on the landing page:
 - Hiring managers and engineers reviewing the author's work. Job: judge the quality of the engineering from the design, the tests and the evidence.
 
 ## Product Purpose
-Statehelm runs Amazon States Language state machines on infrastructure the user controls, backed only by PostgreSQL 16, and speaks the AWS Step Functions JSON 1.0 API so the AWS CLI, boto3 and Terraform work with a changed endpoint. Success for the landing page: a visitor understands that in about ten seconds and reaches a running example in one click.
+Statehelm runs Amazon States Language state machines on infrastructure the user controls, backed only by PostgreSQL 16, and speaks the AWS Step Functions JSON 1.0 API so boto3 and other AWS SDKs work with a changed endpoint (Terraform works only through a test shim today). Success for the landing page: a visitor understands that in about ten seconds and reaches a running example in one click.
 
 ## Positioning
 Step Functions-compatible API and ASL engine with one moving part (Postgres, no queue, cache or coordinator), a live graph debugger built in, and a repeatable crash-recovery test. It is an independent clean-room implementation, not affiliated with Amazon Web Services.
