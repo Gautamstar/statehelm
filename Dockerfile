@@ -19,7 +19,7 @@ RUN npm run build && mkdir -p /out/dist && cp -r dist/. /out/dist/
 FROM ui-${BUILD_UI} AS ui
 
 # Stage 2: compile and package statehelm-app with embedded UI assets.
-FROM maven:3.9.9-eclipse-temurin-21-alpine AS build
+FROM maven:3.10.0-eclipse-temurin-27-alpine AS build
 WORKDIR /workspace
 
 # Cache Maven dependencies before copying source trees.
