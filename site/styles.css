@@ -294,3 +294,8 @@ pre code { background: none; padding: 0; font-size: inherit; }
   .stops::before { background: LinkText; }
   .seg { stroke: CanvasText; }
 }
+
+/* Studio screenshot in the "Run it locally" section */
+.shot { margin: 1rem 0 0; border: 2px solid var(--ink); background: #fff; max-width: 46rem; }
+.shot img { display: block; width: 100%; max-width: 100%; height: auto; border-bottom: 2px solid var(--ink); }
+.shot figcaption { padding: 0.6rem 1rem; font-size: 0.9375rem; }
