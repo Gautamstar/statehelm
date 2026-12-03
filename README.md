@@ -2,7 +2,7 @@
 
 A self-hosted workflow engine that is **ASL-compatible** and **AWS Step Functions API-compatible**, backed only by PostgreSQL 16.
 
-Point the AWS CLI, `boto3` or Terraform at Statehelm with `--endpoint-url`, and run Amazon States Language state machines on infrastructure you control, with no per-transition pricing. A built-in Studio UI draws each state machine as a graph and updates it live while it runs.
+Point `boto3` or another AWS SDK at Statehelm with an endpoint override, and run Amazon States Language state machines on infrastructure you control, with no per-transition pricing. A built-in Studio UI draws each state machine as a graph and updates it live while it runs.
 
 > **Status: early (0.1).** The core engine, the 14 Step Functions RPC actions and the Studio UI work, and the engine survives replica crashes in a repeatable test. It supports a subset of ASL, it has not been run under production load, and a few integrations are untested (see [Known gaps](#known-gaps)).
 
@@ -11,7 +11,7 @@ Statehelm is a clean-room implementation. It does not use AWS Step Functions Loc
 ## Why it exists
 
 - **Cost and control.** Step Functions Standard bills per state transition. Statehelm runs the same style of state machine on a Postgres you already operate.
-- **Same tools.** The API speaks the Step Functions JSON 1.0 protocol with SigV4, so existing SDK code and Terraform configurations need only a different endpoint.
+- **Same tools.** The API speaks the Step Functions JSON 1.0 protocol with SigV4, so existing SDK code needs only a different endpoint. The test suite uses boto3. Terraform works through a test proxy for now (see Known gaps).
 - **One moving part.** Postgres is the only datastore. No queue, cache or coordinator service sits next to it.
 - **Durable by construction.** Every step is a row. If a replica dies, another one resumes the work.
 

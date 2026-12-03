@@ -6,7 +6,7 @@ Statehelm is an ASL-compatible and AWS Step Functions API-compatible workflow en
 
 ```mermaid
 flowchart LR
-    Clients["Clients (AWS CLI, boto3, Studio UI)"]
+    Clients["Clients (boto3 and other SDKs, Studio UI)"]
     subgraph App["statehelm-app (Spring Boot 3.4, Java 21)"]
         API["statehelm-api\nSfnRpcController, SigV4AuthFilter,\nPostgresSfnRpcHandler, ExecutionEventsSseController"]
         Adapter["EngineExecutionCommands"]

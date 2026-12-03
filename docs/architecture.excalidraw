@@ -100,7 +100,7 @@
       "strokeStyle": "solid",
       "roughness": 1,
       "opacity": 100,
-      "text": "SDKs & Studio UI\nboto3 / AWS CLI / TF\nReact 19 + React Flow\nLive DAG + JSON diff",
+      "text": "SDKs & Studio UI\nboto3 / AWS SDKs\nReact 19 + React Flow\nLive DAG + JSON diff",
       "fontSize": 15,
       "fontFamily": 1,
       "textAlign": "center",
