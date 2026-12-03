@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Statehelm: self-hosted workflows on PostgreSQL</title>
-<meta name="description" content="Statehelm runs AWS Step Functions style state machines on a PostgreSQL you already operate. It speaks the Step Functions API, tested with boto3, and Postgres is the only moving part.">
+<meta name="description" content="Statehelm runs AWS Step Functions style state machines on a PostgreSQL you already operate. It speaks the Step Functions API (tested with boto3) and needs only Postgres.">
 <meta name="theme-color" content="#fbfbf9">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -31,7 +31,7 @@
   <section class="hero" id="top" aria-labelledby="hero-title">
     <div class="hero-copy">
       <h1 id="hero-title">Every workflow is a line on a map.</h1>
-      <p class="lede">Statehelm runs AWS Step Functions style state machines on a PostgreSQL you already operate. It speaks the Step Functions API, tested with boto3, and Postgres is the only moving part.</p>
+      <p class="lede">Statehelm runs AWS Step Functions style state machines on a PostgreSQL you already operate. It speaks the Step Functions API (tested with boto3) and needs only Postgres.</p>
       <div class="actions">
         <button type="button" class="btn" id="ride">Ride the demo</button>
         <a class="quiet" href="https://github.com/Gautamstar/statehelm" rel="noopener">Read the source</a>
@@ -55,8 +55,8 @@
 
   <div class="stops">
     <section class="stop" id="run" aria-labelledby="run-title">
-      <h2 id="run-title">Two commands to a running engine.</h2>
-      <p>Clone the repository and start Postgres, the engine and the Studio UI together. Then point any AWS SDK at it. Ports are published on localhost only.</p>
+      <h2 id="run-title">Run it locally.</h2>
+      <p>Clone the repository, then start Postgres, the engine and the Studio UI with one compose command. Ports are published on localhost only.</p>
       <div class="ticket">
         <p class="ticket-head">Terminal</p>
         <pre><code>docker compose up -d --build
@@ -86,12 +86,12 @@ while (status := sfn.describe_execution(executionArn=run["executionArn"])["statu
     time.sleep(0.5)
 print(status)  # SUCCEEDED</code></pre>
       </div>
-      <p class="fine">The default auth mode skips signature checks, which is fine on your own machine and not on an exposed one. boto3 and the other AWS SDKs take an endpoint override; the conformance suite uses boto3. Terraform needs a test proxy today, see the limits below.</p>
+      <p class="fine">The default auth mode skips signature checks. That is fine on your own machine and wrong on an exposed one. The tests use boto3, and other AWS SDKs take the same endpoint override. Terraform needs a test proxy for now (see below).</p>
     </section>
 
     <section class="stop" id="evidence" aria-labelledby="evidence-title">
-      <h2 id="evidence-title">Service status, measured.</h2>
-      <p>Everything below can be reproduced from the repository. Numbers come with the conditions they were measured under.</p>
+      <h2 id="evidence-title">Test results and benchmarks.</h2>
+      <p>Each row can be reproduced from the repository.</p>
       <table class="board">
         <caption class="sr">Measured results</caption>
         <thead><tr><th scope="col">Line</th><th scope="col">Result</th><th scope="col">Detail</th></tr></thead>
@@ -108,7 +108,7 @@ print(status)  # SUCCEEDED</code></pre>
           </tr>
           <tr>
             <th scope="row"><span class="dot" style="--c:var(--amber)"></span>Automated checks</th>
-            <td><strong>Green</strong> on every push</td>
+            <td><strong>Passing</strong> on every push</td>
             <td>About 280 Java tests with a real PostgreSQL, the boto3 suite and the crash test all run in CI.</td>
           </tr>
           <tr>
@@ -121,11 +121,11 @@ print(status)  # SUCCEEDED</code></pre>
     </section>
 
     <section class="stop" id="design" aria-labelledby="design-title">
-      <h2 id="design-title">One table of steps, claimed by whoever is free.</h2>
+      <h2 id="design-title">How it works.</h2>
       <p>Postgres is the only datastore. Any number of identical replicas run against it.</p>
       <ol class="stations">
         <li>
-          <h3>One claim, no queueing</h3>
+          <h3>Claiming steps</h3>
           <p>Replicas take due steps with <code>FOR UPDATE SKIP LOCKED</code> in a single statement, so they never wait on each other's rows.</p>
         </li>
         <li>
@@ -137,8 +137,8 @@ print(status)  # SUCCEEDED</code></pre>
           <p>If a replica dies, a reaper returns its step to pending and another replica runs it again. Task targets must tolerate a repeated call.</p>
         </li>
         <li>
-          <h3>A guard where the address is chosen</h3>
-          <p>The SSRF check runs inside the HTTP client's DNS lookup, so a hostile DNS answer cannot swap the address between the check and the connection.</p>
+          <h3>The SSRF guard</h3>
+          <p>The check runs inside the HTTP client's DNS lookup, so a hostile DNS answer cannot swap the address between the check and the connection.</p>
         </li>
       </ol>
       <p class="links">
@@ -149,20 +149,20 @@ print(status)  # SUCCEEDED</code></pre>
     </section>
 
     <section class="stop" id="limits" aria-labelledby="limits-title">
-      <h2 id="limits-title">What is out of service.</h2>
-      <p>Statehelm is early, version 0.1. Here is what it does not do yet.</p>
+      <h2 id="limits-title">What it does not do yet.</h2>
+      <p>Statehelm is version 0.1.</p>
       <ul class="notices">
-        <li><strong>A subset of the language.</strong> No JSONata, distributed S3 Map, activity polling or the 200 plus native AWS integrations.</li>
-        <li><strong>Terraform needs a shim.</strong> The AWS provider calls five actions Statehelm has not implemented yet, so the Terraform test runs through a test proxy.</li>
-        <li><strong>SQS is untested against a real queue.</strong> The adapter exists and has unit tests.</li>
-        <li><strong>Not run under production load.</strong> There is one benchmark, on a laptop.</li>
-        <li><strong>Steps run at least once.</strong> A target that is not safe to call twice needs its own deduplication.</li>
+        <li>It supports a subset of the language: no JSONata, distributed S3 Map, activity polling or the 200 plus native AWS integrations.</li>
+        <li>Terraform works only through a test proxy, because the AWS provider calls five actions that are not implemented yet.</li>
+        <li>SQS has an adapter and unit tests, but nobody has run it against a real queue.</li>
+        <li>It has not run under production load. There is one benchmark, on a laptop.</li>
+        <li>Steps run at least once, so a target that is not safe to call twice needs its own deduplication.</li>
       </ul>
     </section>
 
     <section class="stop terminus" id="source" aria-labelledby="source-title">
-      <h2 id="source-title">End of the line.</h2>
-      <p>The code, the tests and the design notes live in one repository, under the Apache License 2.0.</p>
+      <h2 id="source-title">Read the code.</h2>
+      <p>The code, the tests and the design notes are in one repository, under the Apache License 2.0.</p>
       <p><a class="exit" href="https://github.com/Gautamstar/statehelm" rel="noopener">Read the source on GitHub</a></p>
     </section>
   </div>
