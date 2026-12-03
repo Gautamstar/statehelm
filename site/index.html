@@ -76,6 +76,10 @@
         <pre><code>docker compose up -d --build
 open http://localhost:8080</code></pre>
       </div>
+      <figure class="shot">
+        <img src="studio-mid-run.webp" width="1512" height="806" loading="lazy" alt="Statehelm Studio showing the choice-demo state machine as a graph. Validate and Route are green and finished, Approve is blue and running, and AutoApprove, Fallback, Reject and Done are grey and idle. The event log on the right lists six events.">
+        <figcaption>The Studio UI mid-run: the execution has passed Validate and Route and is on the Approve task.</figcaption>
+      </figure>
       <div class="ticket">
         <p class="ticket-head">Python, with boto3</p>
         <pre><code>import boto3, json, time

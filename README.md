@@ -1,5 +1,9 @@
 # Statehelm
 
+[![CI](https://github.com/Gautamstar/statehelm/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Gautamstar/statehelm/actions/workflows/ci.yml)
+
+Project page: <https://gautamstar.github.io/statehelm/>
+
 A self-hosted workflow engine that is **ASL-compatible** and **AWS Step Functions API-compatible**, backed only by PostgreSQL 16.
 
 Point `boto3` or another AWS SDK at Statehelm with an endpoint override, and run Amazon States Language state machines on infrastructure you control, with no per-transition pricing. A built-in Studio UI draws each state machine as a graph and updates it live while it runs.
@@ -80,11 +84,38 @@ Not supported: distributed S3 Map, JSONata, activity polling (`GetActivityTask`)
 
 `ui/` is a React 19, TypeScript and React Flow app that the Spring Boot application serves at `/`. Pick a state machine to see its graph (labelled Choice branches, dashed Catch edges, collapsible Parallel and Map groups), start an execution, and watch states turn blue, green or red as events stream in. Selecting a state shows its input, its output and a diff between them. Reads use the same JSON RPC as any SDK, and live updates come from `GET /api/executions/{arn}/events` (server-sent events with replay and `Last-Event-ID`).
 
+![Statehelm Studio showing the choice-demo state machine mid-run: Validate and Route finished, Approve running, the remaining states idle, and the event log on the right.](ui/docs/choice-mid-run.png)
+
 For UI development: `cd ui && npm ci && npm run mock`, then `npm run dev`.
 
 ## Design
 
 PostgreSQL is the single source of truth, and any number of replicas can run against it.
+
+```mermaid
+flowchart LR
+    Client["boto3, SDKs, Studio"]
+    subgraph R["Replicas (any number)"]
+        API["API: POST / and SSE"]
+        Eng["Engine: claim and run steps"]
+        Reap["Reaper and sweepers"]
+    end
+    subgraph PG["PostgreSQL 16"]
+        Steps[("step_jobs")]
+        Tokens[("task_tokens")]
+        Events[("execution_events")]
+    end
+    Targets["HTTP and SQS targets"]
+
+    Client --> API
+    Eng -- "claim with SKIP LOCKED, lease" --> Steps
+    Eng -- "one transaction per transition" --> Events
+    Eng -- "calls, SSRF-guarded" --> Targets
+    Reap -- "expired leases back to PENDING" --> Steps
+    Reap -- "timed-out tokens" --> Tokens
+    Events -- "polled by each replica" --> API
+    API -. "SSE stream" .-> Client
+```
 
 ```
 statehelm-core/      sealed AslState AST, contracts, error types, Flyway migrations
