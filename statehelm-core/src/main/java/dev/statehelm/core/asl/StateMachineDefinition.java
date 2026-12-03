@@ -23,10 +23,12 @@ public record StateMachineDefinition(
         }
     }
 
+    /** The state with that name, if the definition has one. */
     public Optional<AslState> state(String name) {
         return Optional.ofNullable(states.get(name));
     }
 
+    /** The state with that name; throws a runtime error naming it when it does not exist. */
     public AslState requireState(String name) {
         AslState state = states.get(name);
         if (state == null) {
