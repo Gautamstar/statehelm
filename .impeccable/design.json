@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-03T15:00:00Z",
+  "title": "Design System: Statehelm Landing Page",
+  "extensions": {
+    "colorMeta": {
+      "paper": { "role": "neutral", "displayName": "Paper", "canonical": "#fbfbf9", "tonalRamp": ["#1a1a18", "#3a3a37", "#63635e", "#8d8d87", "#b4b4ad", "#d6d6d0", "#eeeee9", "#fbfbf9"] },
+      "ink": { "role": "neutral", "displayName": "Ink", "canonical": "#111111", "tonalRamp": ["#111111", "#2a2a2a", "#444444", "#5e5e5e", "#808080", "#a6a6a6", "#d0d0d0", "#f0f0f0"] },
+      "muted-ink": { "role": "neutral", "displayName": "Muted Ink", "canonical": "#4b4b47", "tonalRamp": ["#1e1e1c", "#34342f", "#4b4b47", "#68685f", "#8a8a82", "#adada5", "#d0d0ca", "#ededea"] },
+      "main-line-blue": { "role": "primary", "displayName": "Main Line Blue", "canonical": "#0057e7", "tonalRamp": ["#001a4d", "#002f86", "#0043b8", "#0057e7", "#4281ee", "#7ba5f3", "#b3cbf8", "#e6eefc"] },
+      "branch-violet": { "role": "secondary", "displayName": "Branch Violet", "canonical": "#7a3fb0", "tonalRamp": ["#26123a", "#43206a", "#5d2f8c", "#7a3fb0", "#9a68c6", "#b996d8", "#d9c3ea", "#f1e9f8"] },
+      "branch-amber": { "role": "tertiary", "displayName": "Branch Amber", "canonical": "#b86f00", "tonalRamp": ["#3a2200", "#663d00", "#8f5600", "#b86f00", "#d38f2c", "#e4b36a", "#f1d4a6", "#faf0e0"] },
+      "ok-green": { "role": "state", "displayName": "Service Green", "canonical": "#0a7a3d", "tonalRamp": ["#032a15", "#064a25", "#086530", "#0a7a3d", "#3b9a64", "#74ba92", "#b0d9c3", "#e5f3ec"] },
+      "fault-red": { "role": "state", "displayName": "Fault Red", "canonical": "#c4321f", "tonalRamp": ["#44100a", "#74200f", "#9c2a19", "#c4321f", "#d4624f", "#e29486", "#f0c5bd", "#fbebe8"] }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Hero headline only." },
+      "headline": { "displayName": "Headline", "purpose": "Section titles sitting on station circles." },
+      "title": { "displayName": "Title", "purpose": "Step names in the design stations list." },
+      "body": { "displayName": "Body", "purpose": "Reading text, capped near 38rem." },
+      "label": { "displayName": "Label", "purpose": "Title bars of tickets and the status board header." },
+      "code": { "displayName": "Code", "purpose": "Tickets, event log, machine names; JetBrains Mono only." }
+    },
+    "shadows": [],
+    "motion": [
+      { "name": "ease-expo-out", "value": "cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Button and exit link state changes, 0.2s." },
+      { "name": "marker-pulse", "value": "1.4s ease-expo-out infinite, scale 0.6 to 1.8", "purpose": "Ring around the traveling marker; disabled under reduced motion." }
+    ],
+    "breakpoints": [
+      { "name": "stack-hero", "value": "1000px" },
+      { "name": "stack-table", "value": "860px" },
+      { "name": "mobile", "value": "560px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one ink-filled control; starts the recorded replay.",
+      "html": "<button type=\"button\" class=\"ds-btn\">Ride the demo</button>",
+      "css": ".ds-btn { appearance: none; border: 0; cursor: pointer; background: #111111; color: #fbfbf9; font: 700 1.05rem/1 Archivo, 'Helvetica Neue', Arial, sans-serif; padding: 1.1rem 1.75rem; border-radius: 2px; transition: background-color 0.2s cubic-bezier(0.16,1,0.3,1), transform 0.2s cubic-bezier(0.16,1,0.3,1); } .ds-btn:hover { background: #0057e7; } .ds-btn:active { transform: translateY(1px); } .ds-btn:focus-visible { outline: 3px solid #0057e7; outline-offset: 3px; }"
+    },
+    {
+      "name": "Exit Link",
+      "kind": "button",
+      "refersTo": "link-exit",
+      "description": "Outlined link to the source; inverts on hover.",
+      "html": "<a class=\"ds-exit\" href=\"#\">Read the source on GitHub</a>",
+      "css": ".ds-exit { display: inline-block; border: 2px solid #111111; padding: 1rem 1.6rem; font: 800 1.0625rem Archivo, Arial, sans-serif; text-decoration: none; background: #fbfbf9; color: #111111; transition: background-color 0.2s cubic-bezier(0.16,1,0.3,1), color 0.2s cubic-bezier(0.16,1,0.3,1); } .ds-exit:hover { background: #111111; color: #fbfbf9; } .ds-exit:focus-visible { outline: 3px solid #0057e7; outline-offset: 3px; }"
+    },
+    {
+      "name": "Status Chip",
+      "kind": "chip",
+      "refersTo": "status-chip",
+      "description": "Pill showing replay state with an icon and a text label.",
+      "html": "<span class=\"ds-chip\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\"/></svg>Ready</span>",
+      "css": ".ds-chip { display: inline-flex; align-items: center; gap: 0.45rem; font: 700 0.92rem Archivo, Arial, sans-serif; border: 2px solid #111111; border-radius: 999px; padding: 0.2rem 0.75rem 0.2rem 0.5rem; color: #111111; }"
+    },
+    {
+      "name": "Ticket",
+      "kind": "card",
+      "refersTo": "ticket",
+      "description": "Code box with an ink title bar.",
+      "html": "<div class=\"ds-ticket\"><p class=\"ds-ticket-head\">Terminal</p><pre><code>docker compose up -d --build\nopen http://localhost:8080</code></pre></div>",
+      "css": ".ds-ticket { margin: 0; border: 2px solid #111111; background: #ffffff; max-width: 46rem; } .ds-ticket-head { margin: 0; padding: 0.4rem 1rem; border-bottom: 2px solid #111111; background: #111111; color: #fbfbf9; font: 700 0.82rem Archivo, Arial, sans-serif; letter-spacing: 0.04em; text-transform: uppercase; } .ds-ticket pre { margin: 0; padding: 1rem 1.1rem; overflow-x: auto; font: 400 0.9rem/1.6 'JetBrains Mono', ui-monospace, Menlo, monospace; }"
+    },
+    {
+      "name": "Status Board Row",
+      "kind": "custom",
+      "refersTo": "status-board",
+      "description": "A measured result row: line dot, bold figure, muted detail.",
+      "html": "<table class=\"ds-board\"><thead><tr><th>Line</th><th>Result</th><th>Detail</th></tr></thead><tbody><tr><th><span class=\"ds-dot\"></span>Crash recovery</th><td><strong>200 of 200</strong> finished</td><td>3 replicas, 8 processes killed mid-run.</td></tr></tbody></table>",
+      "css": ".ds-board { width: 100%; border-collapse: collapse; border: 2px solid #111111; background: #ffffff; font: 400 1.0625rem/1.6 Archivo, Arial, sans-serif; font-variant-numeric: tabular-nums; } .ds-board th, .ds-board td { text-align: left; vertical-align: top; padding: 1rem 1.1rem; border-top: 2px solid #111111; } .ds-board thead th { border-top: 0; background: #111111; color: #fbfbf9; font-size: 0.82rem; letter-spacing: 0.04em; text-transform: uppercase; padding: 0.55rem 1.1rem; } .ds-board tbody th { font-weight: 800; white-space: nowrap; } .ds-board td:nth-child(3) { color: #4b4b47; font-size: 0.97rem; } .ds-dot { display: inline-block; width: 0.8em; height: 0.8em; border-radius: 50%; background: #0057e7; margin-right: 0.6em; border: 2px solid #111111; vertical-align: -0.05em; }"
+    },
+    {
+      "name": "Stop Heading",
+      "kind": "custom",
+      "refersTo": "headline",
+      "description": "Section heading on the vertical line with its station circle.",
+      "html": "<section class=\"ds-stop\"><h2>Two commands to a running engine.</h2></section>",
+      "css": ".ds-stop { position: relative; padding: 0 0 2rem 4.5rem; } .ds-stop::before { content: ''; position: absolute; left: 1.35rem; top: 1.4rem; bottom: 0; width: 14px; border-radius: 14px; background: #0057e7; } .ds-stop h2 { position: relative; margin: 0; font: 800 2rem/1.1 Archivo, Arial, sans-serif; letter-spacing: -0.02em; color: #111111; } .ds-stop h2::before { content: ''; position: absolute; left: -3.65rem; top: 0.18em; width: 30px; height: 30px; border-radius: 50%; background: #ffffff; border: 6px solid #111111; z-index: 1; }"
+    },
+    {
+      "name": "Station",
+      "kind": "custom",
+      "refersTo": "status-chip",
+      "description": "Map station in done state: green fill, ink rim, white check.",
+      "html": "<svg viewBox=\"0 0 160 40\" width=\"160\" height=\"40\" aria-hidden=\"true\"><circle cx=\"20\" cy=\"20\" r=\"13\" fill=\"#0a7a3d\" stroke=\"#111111\" stroke-width=\"5\"/><path d=\"M14 20l4 4 8-8\" fill=\"none\" stroke=\"#fff\" stroke-width=\"3.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><text x=\"44\" y=\"26\" font-family=\"Archivo, Arial, sans-serif\" font-weight=\"800\" font-size=\"19\" fill=\"#111111\">Fast</text></svg>",
+      "css": ""
+    }
+  ],
+  "narrative": {
+    "northStar": "The Line Map",
+    "overview": "The page is a transit map you ride. A workflow is a heavy colored line with round caps, a state is a white station with a thick ink rim, and the page itself is one vertical line down the left edge with each section as a stop. The ground is near-white paper, the ink is near-black, and the only saturated color comes from the lines.\n\nDensity is moderate and information-first. Evidence lives on a status board, code lives on tickets, limits live on a notice list. These ruled, 2px-bordered boxes replace cards. State is always shown by icon and fill together, never by hue alone.",
+    "keyCharacteristics": [
+      "Near-white paper with ink text; color appears only as route lines and state fills.",
+      "Heavy 14px round-capped lines; white stations with ink rims.",
+      "One vertical line down the page, sections as interchange stops.",
+      "Archivo for everything people read, JetBrains Mono only for code and data.",
+      "Flat. No shadows, no gradients, no blur.",
+      "Square-ish controls (2px radius) beside circular stations and pill status chips."
+    ],
+    "rules": [
+      { "name": "The Line Hue Rule", "body": "Blue, violet and amber name routes. They are never used as button fills, backgrounds or decoration. Only green and red carry state, and always with an icon.", "section": "colors" },
+      { "name": "The One Filled Control Rule", "body": "The primary action is the only solid ink-filled button on the page. The exit link is outlined and inverts on hover.", "section": "colors" },
+      { "name": "The Sign Weight Rule", "body": "Anything that names a place (headline, station, step title, wordmark) is Archivo 800. Reading text is 400. There is no middle weight for headings.", "section": "typography" },
+      { "name": "The One Line Rule", "body": "Section structure is carried by one vertical line and its stations. Do not add side-by-side feature grids.", "section": "layout" },
+      { "name": "The Flat Signage Rule", "body": "Surfaces never lift. If something needs emphasis, give it an ink rim or invert its fill.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do keep the ground at Paper (#fbfbf9) and text at Ink (#111111); keep Muted Ink (#4b4b47) for secondary text.",
+      "Do pair every state color with an icon or label (check on green, cross on red).",
+      "Do use 2px ink borders for boxes and 14px round-capped lines for routes.",
+      "Do keep Archivo 800 for place-naming text and JetBrains Mono for code and data only.",
+      "Do put new sections on the vertical line as a stop with a station circle.",
+      "Do keep focus visible as the 3px Main Line Blue outline."
+    ],
+    "donts": [
+      "Don't add shadows, gradients, glass or glow; the page is flat signage.",
+      "Don't use route hues (blue, violet, amber) as button fills or decorative backgrounds.",
+      "Don't build rows of feature cards or grids of rounded tiles.",
+      "Don't add a second filled button; only the replay action is ink-filled.",
+      "Don't show status by hue alone.",
+      "Don't extend the uppercase Label style into a small caption above headings; it belongs to container title bars."
+    ]
+  }
+}

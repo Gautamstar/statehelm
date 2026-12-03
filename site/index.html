@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Statehelm: self-hosted workflows on PostgreSQL</title>
+<meta name="description" content="Statehelm runs AWS Step Functions style state machines on a PostgreSQL you already operate. It speaks the Step Functions API, tested with boto3, and Postgres is the only moving part.">
+<meta name="theme-color" content="#fbfbf9">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <a class="mark" href="#top" aria-label="Statehelm, back to top">
+    <svg viewBox="0 0 40 20" width="40" height="20" aria-hidden="true" focusable="false"><path d="M6 10H34" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><circle cx="6" cy="10" r="5" fill="#fbfbf9" stroke="currentColor" stroke-width="3.5"/><circle cx="34" cy="10" r="5" fill="#fbfbf9" stroke="currentColor" stroke-width="3.5"/></svg>
+    <span>Statehelm</span>
+  </a>
+  <nav aria-label="Primary">
+    <a href="#run">Run it</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#design">Design</a>
+    <a href="#limits">Limits</a>
+    <a href="https://github.com/Gautamstar/statehelm" rel="noopener">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="hero" id="top" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <h1 id="hero-title">Every workflow is a line on a map.</h1>
+      <p class="lede">Statehelm runs AWS Step Functions style state machines on a PostgreSQL you already operate. It speaks the Step Functions API, tested with boto3, and Postgres is the only moving part.</p>
+      <div class="actions">
+        <button type="button" class="btn" id="ride">Ride the demo</button>
+        <a class="quiet" href="https://github.com/Gautamstar/statehelm" rel="noopener">Read the source</a>
+      </div>
+    </div>
+
+    <figure class="map" aria-labelledby="map-caption">
+      <div class="map-bar">
+        <span class="chip" id="chip" data-state="ready"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2.5"/></svg><span id="chip-text">Ready</span></span>
+        <span class="machine">demo-parallel-catch</span>
+      </div>
+      <p class="announce" id="announce" aria-live="polite">Press Ride the demo to replay a recorded run.</p>
+      <svg id="map" role="img" aria-label="Transit style map of a state machine. A line starts at Start, reaches the Fan interchange, splits into two branches, Fast and Boom, joins again, then continues to Done. A dashed line leaves the join to a station called Recovered and rejoins at Done."></svg>
+      <figcaption id="map-caption">Recorded from a real run of the built-in demo machine, replayed slowly. A live demo will replace this recording.</figcaption>
+      <details class="events">
+        <summary>All recorded events</summary>
+        <ol id="log"></ol>
+      </details>
+    </figure>
+  </section>
+
+  <div class="stops">
+    <section class="stop" id="run" aria-labelledby="run-title">
+      <h2 id="run-title">Two commands to a running engine.</h2>
+      <p>Clone the repository and start Postgres, the engine and the Studio UI together. Then point any AWS SDK at it. Ports are published on localhost only.</p>
+      <div class="ticket">
+        <p class="ticket-head">Terminal</p>
+        <pre><code>docker compose up -d --build
+open http://localhost:8080</code></pre>
+      </div>
+      <div class="ticket">
+        <p class="ticket-head">Python, with boto3</p>
+        <pre><code>import boto3, json, time
+
+sfn = boto3.client(
+    "stepfunctions",
+    endpoint_url="http://localhost:8080",
+    region_name="us-east-1",
+    aws_access_key_id="local",
+    aws_secret_access_key="local",
+)
+machine = sfn.create_state_machine(
+    name="hello",
+    roleArn="arn:aws:iam::123456789012:role/unused",
+    definition=json.dumps({
+        "StartAt": "Greet",
+        "States": {"Greet": {"Type": "Pass", "Result": "hello", "End": True}},
+    }),
+)
+run = sfn.start_execution(stateMachineArn=machine["stateMachineArn"], input="{}")
+while (status := sfn.describe_execution(executionArn=run["executionArn"])["status"]) == "RUNNING":
+    time.sleep(0.5)
+print(status)  # SUCCEEDED</code></pre>
+      </div>
+      <p class="fine">The default auth mode skips signature checks, which is fine on your own machine and not on an exposed one. boto3 and the other AWS SDKs take an endpoint override; the conformance suite uses boto3. Terraform needs a test proxy today, see the limits below.</p>
+    </section>
+
+    <section class="stop" id="evidence" aria-labelledby="evidence-title">
+      <h2 id="evidence-title">Service status, measured.</h2>
+      <p>Everything below can be reproduced from the repository. Numbers come with the conditions they were measured under.</p>
+      <table class="board">
+        <caption class="sr">Measured results</caption>
+        <thead><tr><th scope="col">Line</th><th scope="col">Result</th><th scope="col">Detail</th></tr></thead>
+        <tbody>
+          <tr>
+            <th scope="row"><span class="dot" style="--c:var(--blue)"></span>Crash recovery</th>
+            <td><strong>200 of 200</strong> finished</td>
+            <td>3 replicas, 8 processes killed with SIGKILL mid-run. No lost transitions, no duplicate events, no stuck steps. Run it yourself with <code>tests/chaos/run.sh</code>.</td>
+          </tr>
+          <tr>
+            <th scope="row"><span class="dot" style="--c:var(--violet)"></span>API compatibility</th>
+            <td><strong>29 of 29</strong> passing</td>
+            <td>The official boto3 client against a running engine, across all 14 Step Functions actions in scope.</td>
+          </tr>
+          <tr>
+            <th scope="row"><span class="dot" style="--c:var(--amber)"></span>Automated checks</th>
+            <td><strong>Green</strong> on every push</td>
+            <td>About 280 Java tests with a real PostgreSQL, the boto3 suite and the crash test all run in CI.</td>
+          </tr>
+          <tr>
+            <th scope="row"><span class="dot" style="--c:var(--ink)"></span>Throughput</th>
+            <td><strong>234 to 851</strong> transitions per second</td>
+            <td>Pass-only machine of 5 states: 374 on one replica, 851 on three. Machine with HTTP tasks, 3 states: 234 and 394. One run per row on a single laptop, with Postgres and the load generator on the same machine. p99 latency 0.5 to 1.1 seconds. Results vary a lot between runs. No other engine was measured, so there is no comparison.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="stop" id="design" aria-labelledby="design-title">
+      <h2 id="design-title">One table of steps, claimed by whoever is free.</h2>
+      <p>Postgres is the only datastore. Any number of identical replicas run against it.</p>
+      <ol class="stations">
+        <li>
+          <h3>One claim, no queueing</h3>
+          <p>Replicas take due steps with <code>FOR UPDATE SKIP LOCKED</code> in a single statement, so they never wait on each other's rows.</p>
+        </li>
+        <li>
+          <h3>One transaction per transition</h3>
+          <p>A step runs outside any transaction. Applying its result is one transaction guarded by status and attempt number, so a stale replica cannot overwrite a newer claim.</p>
+        </li>
+        <li>
+          <h3>At least once</h3>
+          <p>If a replica dies, a reaper returns its step to pending and another replica runs it again. Task targets must tolerate a repeated call.</p>
+        </li>
+        <li>
+          <h3>A guard where the address is chosen</h3>
+          <p>The SSRF check runs inside the HTTP client's DNS lookup, so a hostile DNS answer cannot swap the address between the check and the connection.</p>
+        </li>
+      </ol>
+      <p class="links">
+        <a href="https://github.com/Gautamstar/statehelm/blob/main/docs/design-decisions.md" rel="noopener">Design decisions</a>
+        <a href="https://github.com/Gautamstar/statehelm/blob/main/docs/architecture.md" rel="noopener">Architecture</a>
+        <a href="https://github.com/Gautamstar/statehelm/blob/main/docs/testing.md" rel="noopener">What the tests cover</a>
+      </p>
+    </section>
+
+    <section class="stop" id="limits" aria-labelledby="limits-title">
+      <h2 id="limits-title">What is out of service.</h2>
+      <p>Statehelm is early, version 0.1. Here is what it does not do yet.</p>
+      <ul class="notices">
+        <li><strong>A subset of the language.</strong> No JSONata, distributed S3 Map, activity polling or the 200 plus native AWS integrations.</li>
+        <li><strong>Terraform needs a shim.</strong> The AWS provider calls five actions Statehelm has not implemented yet, so the Terraform test runs through a test proxy.</li>
+        <li><strong>SQS is untested against a real queue.</strong> The adapter exists and has unit tests.</li>
+        <li><strong>Not run under production load.</strong> There is one benchmark, on a laptop.</li>
+        <li><strong>Steps run at least once.</strong> A target that is not safe to call twice needs its own deduplication.</li>
+      </ul>
+    </section>
+
+    <section class="stop terminus" id="source" aria-labelledby="source-title">
+      <h2 id="source-title">End of the line.</h2>
+      <p>The code, the tests and the design notes live in one repository, under the Apache License 2.0.</p>
+      <p><a class="exit" href="https://github.com/Gautamstar/statehelm" rel="noopener">Read the source on GitHub</a></p>
+    </section>
+  </div>
+</main>
+
+<footer class="foot">
+  <p><strong>Statehelm</strong> is open source under the <a href="https://github.com/Gautamstar/statehelm/blob/main/LICENSE" rel="noopener">Apache License 2.0</a>. <a href="https://github.com/Gautamstar/statehelm" rel="noopener">Source on GitHub</a>. <a href="https://github.com/Gautamstar/statehelm/blob/main/SECURITY.md" rel="noopener">Report a vulnerability</a>.</p>
+  <p class="fine">Statehelm is an independent project and is not affiliated with, endorsed by or sponsored by Amazon Web Services. AWS and AWS Step Functions are trademarks of Amazon.com, Inc. or its affiliates, used only to describe compatibility.</p>
+</footer>
+
+<script src="recording.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
