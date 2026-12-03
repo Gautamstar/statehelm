@@ -4,14 +4,14 @@ A self-hosted workflow engine that is **ASL-compatible** and **AWS Step Function
 
 Point `boto3` or another AWS SDK at Statehelm with an endpoint override, and run Amazon States Language state machines on infrastructure you control, with no per-transition pricing. A built-in Studio UI draws each state machine as a graph and updates it live while it runs.
 
-> **Status: early (0.1).** The core engine, the 14 Step Functions RPC actions and the Studio UI work, and the engine survives replica crashes in a repeatable test. It supports a subset of ASL, it has not been run under production load, and a few integrations are untested (see [Known gaps](#known-gaps)).
+> **Status: early (0.1).** The core engine, the 19 Step Functions RPC actions and the Studio UI work, and the engine survives replica crashes in a repeatable test. It supports a subset of ASL, it has not been run under production load, and a few integrations are untested (see [Known gaps](#known-gaps)).
 
 Statehelm is a clean-room implementation. It does not use AWS Step Functions Local code and does not reproduce the Amazon States Language specification text. It is not affiliated with Amazon Web Services; see `NOTICE`.
 
 ## Why it exists
 
 - **Cost and control.** Step Functions Standard bills per state transition. Statehelm runs the same style of state machine on a Postgres you already operate.
-- **Same tools.** The API speaks the Step Functions JSON 1.0 protocol with SigV4, so existing SDK code needs only a different endpoint. The test suite uses boto3. Terraform works through a test proxy for now (see Known gaps).
+- **Same tools.** The API speaks the Step Functions JSON 1.0 protocol with SigV4, so existing SDK code needs only a different endpoint. The test suite uses boto3. The AWS Terraform provider works against it (`infra/terraform-test/`).
 - **One moving part.** Postgres is the only datastore. No queue, cache or coordinator service sits next to it.
 - **Durable by construction.** Every step is a row. If a replica dies, another one resumes the work.
 
@@ -67,7 +67,7 @@ STATEHELM_DB_URL=jdbc:postgresql://localhost:5433/statehelm \
 
 | Area | Supported |
 | :-- | :-- |
-| API actions | `CreateStateMachine`, `UpdateStateMachine`, `DeleteStateMachine`, `DescribeStateMachine`, `ListStateMachines`, `StartExecution`, `StartSyncExecution`, `StopExecution`, `DescribeExecution`, `ListExecutions`, `GetExecutionHistory`, `SendTaskSuccess`, `SendTaskFailure`, `SendTaskHeartbeat` |
+| API actions | `CreateStateMachine`, `UpdateStateMachine`, `DeleteStateMachine`, `DescribeStateMachine`, `ListStateMachines`, `StartExecution`, `StartSyncExecution`, `StopExecution`, `DescribeExecution`, `ListExecutions`, `GetExecutionHistory`, `SendTaskSuccess`, `SendTaskFailure`, `SendTaskHeartbeat`, `ValidateStateMachineDefinition`, `ListStateMachineVersions`, `ListTagsForResource`, `TagResource`, `UntagResource` |
 | States | `Task`, `Choice`, `Wait`, `Pass`, `Parallel`, `Map` (inline, with `MaxConcurrency`), `Succeed`, `Fail` |
 | Data flow | `InputPath`, `Parameters`, `ResultSelector`, `ResultPath`, `OutputPath`, the `$$` context object |
 | Intrinsics | `States.Format`, `States.UUID`, `States.Array`, `States.JsonToString`, `States.StringToJson`, `States.MathAdd` |
@@ -129,7 +129,7 @@ cd ui && npm ci && npm test        # UI unit tests
 ```
 
 - About 280 JUnit tests across the modules.
-- A 29-test `boto3` conformance suite (`tests/boto3-compat/`) that runs against the built application.
+- A 37-test `boto3` conformance suite (`tests/boto3-compat/`) that runs against the built application.
 - A crash-recovery test: 200 executions across 3 replicas with 8 `SIGKILL`s ended with all 200 succeeded, no lost transitions, no duplicate events and no stuck steps.
 - CI runs the Java tests, the `boto3` suite and the crash-recovery test on every push.
 
@@ -154,7 +154,7 @@ Metrics are exposed at `/actuator/prometheus`.
 
 ## Known gaps
 
-- The AWS Terraform provider also calls `ValidateStateMachineDefinition`, `ListStateMachineVersions`, `ListTagsForResource`, `TagResource` and `UntagResource`, which are not implemented. `infra/terraform-test/` passes only through a test shim.
+- Published state machine versions are not supported. `ListStateMachineVersions` always returns an empty list, and `publish` and `versionDescription` on `CreateStateMachine` are ignored.
 - `traceHeader` on `StartExecution` is accepted and dropped.
 - SQS support has not been tested against a real queue.
 - Demo-mode execution caps are enforced per process, so several replicas could slightly exceed them.

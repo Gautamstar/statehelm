@@ -91,6 +91,14 @@ public class AwsStepFunctionsException extends RuntimeException {
         return new AwsStepFunctionsException("InvalidSignatureException", 403, message);
     }
 
+    public static AwsStepFunctionsException resourceNotFound(String message) {
+        return new AwsStepFunctionsException("ResourceNotFound", 400, message);
+    }
+
+    public static AwsStepFunctionsException tooManyTags(String message) {
+        return new AwsStepFunctionsException("TooManyTags", 400, message);
+    }
+
     public static AwsStepFunctionsException notImplemented(SfnAction action) {
         return new AwsStepFunctionsException(
                 "NotImplementedException",

@@ -58,7 +58,7 @@ class CoreContractsTest {
 
     @Test
     void sfnActionParsesAllFourteenTargetHeaders() {
-        assertThat(SfnAction.values()).hasSize(14);
+        assertThat(SfnAction.values()).hasSize(19);
         for (SfnAction action : SfnAction.values()) {
             assertThat(SfnAction.fromTargetHeader("AWSStepFunctions." + action.actionName()))
                     .contains(action);

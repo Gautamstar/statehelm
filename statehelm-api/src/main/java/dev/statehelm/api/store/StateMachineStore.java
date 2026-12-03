@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.statehelm.core.api.AslDefinitionCompiler;
+import dev.statehelm.core.error.AslValidationException;
 import dev.statehelm.core.error.AwsStepFunctionsException;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -28,6 +29,7 @@ public class StateMachineStore {
     private final ObjectMapper mapper;
     private final AslDefinitionCompiler compiler;
     private final ArnSupport arns;
+    private final TagStore tags;
 
     public StateMachineStore(JdbcClient jdbc, TransactionTemplate tx, ObjectMapper mapper,
                              AslDefinitionCompiler compiler, ArnSupport arns) {
@@ -36,6 +38,12 @@ public class StateMachineStore {
         this.mapper = mapper;
         this.compiler = compiler;
         this.arns = arns;
+        this.tags = new TagStore(jdbc, tx, mapper, arns);
+    }
+
+    /** The tag operations for the machines in this store. */
+    public TagStore tags() {
+        return tags;
     }
 
     /** CreateStateMachine: validates the definition and stores the machine with its first revision. */
@@ -45,19 +53,28 @@ public class StateMachineStore {
         String definition = Json.requiredText(body, "definition");
         String roleArn = Json.requiredText(body, "roleArn");
         String type = Optional.ofNullable(Json.optionalText(body, "type")).orElse("STANDARD");
-        if (!type.equals("STANDARD") && !type.equals("EXPRESS")) {
-            throw AwsStepFunctionsException.validationException("Value '" + type + "' at 'type' failed to satisfy "
-                    + "constraint: Member must satisfy enum value set: [STANDARD, EXPRESS]");
-        }
+        requireType(type);
         compileOrThrow(definition);
+        tags.validate(body.get("tags"));
         String arn = arns.stateMachineArn(name);
         try {
-            Instant created = tx.execute(s -> insert(arn, name, definition, roleArn, type));
+            Instant created = tx.execute(s -> {
+                Instant at = insert(arn, name, definition, roleArn, type);
+                tags.insertForNewMachine(arn, body.get("tags"));
+                return at;
+            });
             ObjectNode out = mapper.createObjectNode().put("stateMachineArn", arn);
             Json.putTimestamp(out, "creationDate", created);
             return out;
         } catch (DuplicateKeyException ex) {
             throw AwsStepFunctionsException.stateMachineAlreadyExists("State Machine Already Exists: '" + arn + "'");
+        }
+    }
+
+    private static void requireType(String type) {
+        if (type != null && !type.equals("STANDARD") && !type.equals("EXPRESS")) {
+            throw AwsStepFunctionsException.validationException("Value '" + type + "' at 'type' failed to satisfy "
+                    + "constraint: Member must satisfy enum value set: [STANDARD, EXPRESS]");
         }
     }
 
@@ -139,6 +156,48 @@ public class StateMachineStore {
         Timestamp ts = jdbc.sql("SELECT created_at FROM state_machines WHERE arn = :arn")
                 .param("arn", lastArn).query(Timestamp.class).single();
         return new PageToken(ts.toInstant(), lastArn).encode();
+    }
+
+    /**
+     * ValidateStateMachineDefinition: runs the same ASL validation as CreateStateMachine without storing
+     * anything. Returns {@code OK} with no diagnostics, or {@code FAIL} with one ERROR diagnostic per problem.
+     * The {@code type} field is checked against STANDARD and EXPRESS only, because the validator does not
+     * apply different rules per type.
+     */
+    public JsonNode validateDefinition(JsonNode body) {
+        String definition = Json.requiredText(body, "definition");
+        requireType(Json.optionalText(body, "type"));
+        ObjectNode out = mapper.createObjectNode();
+        ArrayNode diagnostics = out.putArray("diagnostics");
+        try {
+            compileOrThrow(definition);
+            out.put("result", "OK");
+        } catch (AslValidationException ex) {
+            out.put("result", "FAIL");
+            int max = body.hasNonNull("maxResults") && body.get("maxResults").asInt() > 0
+                    ? body.get("maxResults").asInt() : 100;
+            ex.getErrors().stream().limit(max).forEach(m -> diagnostics.add(diagnostic(m)));
+            out.put("truncated", ex.getErrors().size() > max);
+        }
+        return out;
+    }
+
+    private ObjectNode diagnostic(String message) {
+        String code = message.startsWith("Invalid JSON") ? "INVALID_JSON_DESCRIPTION" : "SCHEMA_VALIDATION_FAILED";
+        return mapper.createObjectNode().put("severity", "ERROR").put("code", code).put("message", message);
+    }
+
+    /**
+     * ListStateMachineVersions: Statehelm does not publish numbered versions (revisions are internal), so an
+     * existing machine always has an empty version list.
+     */
+    public JsonNode listVersions(JsonNode body) {
+        String arn = Json.requiredText(body, "stateMachineArn");
+        arns.requireStateMachineArn(arn);
+        find(arn).orElseThrow(() -> doesNotExist(arn));
+        ObjectNode out = mapper.createObjectNode();
+        out.putArray("stateMachineVersions");
+        return out;
     }
 
     /** UpdateStateMachine: stores a new revision; running executions keep the revision they started with. */

@@ -18,7 +18,7 @@ Guidance for contributors and for AI coding tools working in this repository.
 - `statehelm-asl`: ASL parser and validator, JSONPath evaluation, `States.*` intrinsics, `Choice` and `Retry` evaluators, in-memory interpreter.
 - `statehelm-engine`: `FOR UPDATE SKIP LOCKED` step claiming, durable `Wait`, `Retry` and `Catch`, `Parallel` and `Map` join barriers, lease reaper, timeout sweepers.
 - `statehelm-targets`: virtual-thread HTTP and SQS invokers, the SSRF guard, `.waitForTaskToken`.
-- `statehelm-api`: `POST /` with `X-Amz-Target` (the 14 RPCs), AWS JSON 1.0 errors, SigV4 verification (and the `DEV_BYPASS` mode), the SSE event stream, demo-mode guards.
+- `statehelm-api`: `POST /` with `X-Amz-Target` (the 19 RPCs), AWS JSON 1.0 errors, SigV4 verification (and the `DEV_BYPASS` mode), the SSE event stream, demo-mode guards.
 - `statehelm-app`: the executable Spring Boot application that wires the modules together.
 
 A change should stay inside one module where possible. Changes to `statehelm-core` contracts or migrations affect every module, so call them out in the pull request.
