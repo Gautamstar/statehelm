@@ -38,6 +38,7 @@ public class StateMachineStore {
         this.arns = arns;
     }
 
+    /** CreateStateMachine: validates the definition and stores the machine with its first revision. */
     public JsonNode create(JsonNode body) {
         String name = Json.requiredText(body, "name");
         ArnSupport.requireValidName(name);
@@ -92,6 +93,7 @@ public class StateMachineStore {
                 """).param("arn", arn).param("def", definition).query(UUID.class).single();
     }
 
+    /** DescribeStateMachine: returns the current revision of the machine. */
     public JsonNode describe(JsonNode body) {
         String arn = Json.requiredText(body, "stateMachineArn");
         arns.requireStateMachineArn(arn);
@@ -104,6 +106,7 @@ public class StateMachineStore {
         return out;
     }
 
+    /** ListStateMachines: pages through machines ordered by creation time. */
     public JsonNode list(JsonNode body) {
         int limit = PageToken.pageSize(Json.optionalInt(body, "maxResults"));
         PageToken after = PageToken.decode(Json.optionalText(body, "nextToken"));
@@ -138,6 +141,7 @@ public class StateMachineStore {
         return new PageToken(ts.toInstant(), lastArn).encode();
     }
 
+    /** UpdateStateMachine: stores a new revision; running executions keep the revision they started with. */
     public JsonNode update(JsonNode body) {
         String arn = Json.requiredText(body, "stateMachineArn");
         arns.requireStateMachineArn(arn);
@@ -265,6 +269,7 @@ public class StateMachineStore {
         jdbc.sql("DELETE FROM state_machines WHERE arn = :arn").param("arn", arn).update();
     }
 
+    /** Reads the machine with the given ARN, including machines that are being deleted. */
     public Optional<Row> find(String arn) {
         return jdbc.sql("SELECT arn, name, definition_json::text AS def, role_arn, type, status, "
                         + "current_revision_id, created_at, updated_at FROM state_machines WHERE arn = :arn")
@@ -276,10 +281,12 @@ public class StateMachineStore {
                 .optional();
     }
 
+    /** The AWS error for an unknown state machine ARN. */
     public static AwsStepFunctionsException doesNotExist(String arn) {
         return AwsStepFunctionsException.stateMachineDoesNotExist("State Machine Does Not Exist: '" + arn + "'");
     }
 
+    /** The AWS error for a state machine whose deletion is in progress. */
     public static AwsStepFunctionsException deleting(String arn) {
         return new AwsStepFunctionsException("StateMachineDeleting", 400,
                 "The specified state machine is being deleted: '" + arn + "'");

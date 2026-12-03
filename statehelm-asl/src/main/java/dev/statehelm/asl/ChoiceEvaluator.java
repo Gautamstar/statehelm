@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.Objects;
+import java.util.function.IntPredicate;
 
 /**
  * Evaluates ASL {@link ChoiceRule} trees against state input ({@code $}) and context ({@code $$}),
@@ -135,14 +136,14 @@ public final class ChoiceEvaluator {
         return jsonPathEvaluator.evaluate(path, payload, context);
     }
 
-    private boolean compareStrings(JsonNode actual, JsonNode expected, java.util.function.IntPredicate pred) {
+    private boolean compareStrings(JsonNode actual, JsonNode expected, IntPredicate pred) {
         if (!actual.isTextual() || !expected.isTextual()) {
             return false;
         }
         return pred.test(actual.asText().compareTo(expected.asText()));
     }
 
-    private boolean compareNumbers(JsonNode actual, JsonNode expected, java.util.function.IntPredicate pred) {
+    private boolean compareNumbers(JsonNode actual, JsonNode expected, IntPredicate pred) {
         if (!actual.isNumber() || !expected.isNumber()) {
             return false;
         }
@@ -151,7 +152,7 @@ public final class ChoiceEvaluator {
         return pred.test(left.compareTo(right));
     }
 
-    private boolean compareTimestamps(JsonNode actual, JsonNode expected, java.util.function.IntPredicate pred) {
+    private boolean compareTimestamps(JsonNode actual, JsonNode expected, IntPredicate pred) {
         Instant left = parseTimestamp(actual);
         Instant right = parseTimestamp(expected);
         if (left == null || right == null) {

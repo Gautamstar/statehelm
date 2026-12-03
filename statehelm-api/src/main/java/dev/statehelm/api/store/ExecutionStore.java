@@ -9,7 +9,9 @@ import dev.statehelm.api.ExecutionCommands;
 import dev.statehelm.core.error.AwsStepFunctionsException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -34,6 +36,7 @@ public class ExecutionStore {
         this.commands = commands;
     }
 
+    /** StartExecution: starts a standard execution and returns its ARN and start date. */
     public JsonNode start(JsonNode body) {
         ExecutionCommands.StartRequest request = buildStartRequest(body, null);
         ExecutionCommands.Started started = commands.startExecution(request);
@@ -42,6 +45,7 @@ public class ExecutionStore {
         return out;
     }
 
+    /** StartSyncExecution: runs an EXPRESS execution to completion and returns its result. */
     public JsonNode startSync(JsonNode body) {
         ExecutionCommands.StartRequest request = buildStartRequest(body, "EXPRESS");
         ExecutionCommands.SyncResult r = commands.startSyncExecution(request);
@@ -104,6 +108,7 @@ public class ExecutionStore {
                 .param("arn", execArn).query(Boolean.class).single();
     }
 
+    /** StopExecution: aborts a running execution; stopping a finished one returns its recorded stop date. */
     public JsonNode stop(JsonNode body) {
         String arn = Json.requiredText(body, "executionArn");
         requireExecution(arn);
@@ -114,6 +119,7 @@ public class ExecutionStore {
         return out;
     }
 
+    /** DescribeExecution: returns the execution row in the AWS response shape. */
     public JsonNode describe(JsonNode body) {
         String arn = Json.requiredText(body, "executionArn");
         arns.requireExecutionArn(arn);
@@ -135,6 +141,7 @@ public class ExecutionStore {
                 }).optional().orElseThrow(() -> executionDoesNotExist(arn));
     }
 
+    /** ListExecutions: pages through a state machine's executions, newest first, with an optional status filter. */
     public JsonNode list(JsonNode body) {
         String smArn = Json.requiredText(body, "stateMachineArn");
         arns.requireStateMachineArn(smArn);
@@ -163,8 +170,8 @@ public class ExecutionStore {
         if (after != null) {
             spec = spec.param("ts", Timestamp.from(after.timestamp())).param("after", after.arn());
         }
-        List<ObjectNode> rows = new java.util.ArrayList<>();
-        List<Instant> starts = new java.util.ArrayList<>();
+        List<ObjectNode> rows = new ArrayList<>();
+        List<Instant> starts = new ArrayList<>();
         spec.query(rs -> {
             ObjectNode n = mapper.createObjectNode();
             n.put("executionArn", rs.getString("arn")).put("stateMachineArn", rs.getString("state_machine_arn"))
@@ -186,6 +193,7 @@ public class ExecutionStore {
         return out;
     }
 
+    /** GetExecutionHistory: pages through the execution's event log in id order (or reverse). */
     public JsonNode history(JsonNode body) {
         String arn = Json.requiredText(body, "executionArn");
         requireExecution(arn);
@@ -233,7 +241,7 @@ public class ExecutionStore {
     }
 
     /** Returns {@code {status, output?, error?, cause?}} for an execution, or empty when it does not exist. */
-    public java.util.Optional<ObjectNode> outcome(String arn) {
+    public Optional<ObjectNode> outcome(String arn) {
         return jdbc.sql("SELECT status, output_json::text AS output, error, cause FROM executions WHERE arn = :arn")
                 .param("arn", arn).query((rs, i) -> {
                     ObjectNode n = mapper.createObjectNode().put("status", rs.getString("status"));
@@ -271,6 +279,7 @@ public class ExecutionStore {
         return n;
     }
 
+    /** SendTaskSuccess: completes a waiting task; rejects output that is not valid JSON. */
     public JsonNode sendTaskSuccess(JsonNode body) {
         String token = requireToken(body);
         String output = Json.requiredText(body, "output");
@@ -283,12 +292,14 @@ public class ExecutionStore {
         return mapper.createObjectNode();
     }
 
+    /** SendTaskFailure: fails a waiting task so its Retry and Catch rules apply. */
     public JsonNode sendTaskFailure(JsonNode body) {
         String token = requireToken(body);
         commands.sendTaskFailure(token, Json.optionalText(body, "error"), Json.optionalText(body, "cause"));
         return mapper.createObjectNode();
     }
 
+    /** SendTaskHeartbeat: extends the heartbeat deadline of a waiting task. */
     public JsonNode sendTaskHeartbeat(JsonNode body) {
         commands.sendTaskHeartbeat(requireToken(body));
         return mapper.createObjectNode();

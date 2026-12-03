@@ -1,27 +1,29 @@
 package dev.statehelm.app;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.statehelm.api.ExecutionCommands;
 import dev.statehelm.engine.EngineConfig;
 import dev.statehelm.engine.ExecutionEngine;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.statehelm.targets.DemoTargetPolicy;
 import dev.statehelm.targets.HttpTaskInvoker;
 import dev.statehelm.targets.InvocationResult;
-import java.util.List;
-import java.util.Set;
-import org.springframework.boot.context.properties.bind.Bindable;
-import org.springframework.boot.context.properties.bind.Binder;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.core.env.Environment;
 import dev.statehelm.targets.SqsPort;
 import dev.statehelm.targets.SqsTaskInvoker;
 import dev.statehelm.targets.SsrfGuard;
 import dev.statehelm.targets.TaskInvoker;
 import dev.statehelm.targets.TaskInvokerRouter;
+import java.time.Duration;
+import java.util.List;
+import java.util.Set;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 
 /** Wires the durable engine and task invokers into the application. */
 @Configuration
@@ -30,8 +32,8 @@ public class StatehelmEngineConfig {
 
     @Bean
     public SsrfGuard ssrfGuard(
-            @org.springframework.beans.factory.annotation.Value("${statehelm.targets.allow-private-addresses:false}") boolean allowPrivate,
-            @org.springframework.beans.factory.annotation.Value("${statehelm.demo.enabled:false}") boolean demo) {
+            @Value("${statehelm.targets.allow-private-addresses:false}") boolean allowPrivate,
+            @Value("${statehelm.demo.enabled:false}") boolean demo) {
         if (demo && allowPrivate) {
             throw new IllegalStateException("statehelm.demo.enabled=true cannot be combined with "
                     + "statehelm.targets.allow-private-addresses=true");
@@ -76,12 +78,12 @@ public class StatehelmEngineConfig {
 
     @Bean
     public EngineConfig engineConfig(
-            @org.springframework.beans.factory.annotation.Value("${statehelm.engine.lease-seconds:30}") long leaseSeconds,
-            @org.springframework.beans.factory.annotation.Value("${statehelm.engine.reaper-interval-seconds:10}") long reaperSeconds) {
+            @Value("${statehelm.engine.lease-seconds:30}") long leaseSeconds,
+            @Value("${statehelm.engine.reaper-interval-seconds:10}") long reaperSeconds) {
         EngineConfig d = EngineConfig.defaults();
         return new EngineConfig(d.workerId(), d.batchSize(), d.maxConcurrentSteps(),
-                java.time.Duration.ofSeconds(leaseSeconds), d.pollInterval(), d.defaultTaskTimeout(),
-                java.time.Duration.ofSeconds(reaperSeconds), d.maxStepClaims());
+                Duration.ofSeconds(leaseSeconds), d.pollInterval(), d.defaultTaskTimeout(),
+                Duration.ofSeconds(reaperSeconds), d.maxStepClaims());
     }
 
     @Bean(initMethod = "start", destroyMethod = "close")

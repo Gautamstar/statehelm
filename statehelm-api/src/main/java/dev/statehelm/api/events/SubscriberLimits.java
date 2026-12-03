@@ -54,10 +54,12 @@ public final class SubscriberLimits {
         return new Lease(arn);
     }
 
+    /** Number of open event streams for the execution. */
     public int activeFor(String arn) {
         return perArn.getOrDefault(arn, 0);
     }
 
+    /** Number of open event streams across all executions. */
     public int total() {
         return total.get();
     }

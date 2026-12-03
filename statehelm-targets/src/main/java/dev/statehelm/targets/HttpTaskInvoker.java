@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetAddress;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -17,9 +18,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.apache.hc.client5.http.DnsResolver;
+import org.apache.hc.client5.http.classic.methods.HttpPost;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
-import org.apache.hc.client5.http.classic.methods.HttpPost;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
@@ -129,12 +130,12 @@ public final class HttpTaskInvoker implements TaskInvoker {
     /** Resolves only {@link DemoTargetPolicy#SELF_HOST}; any other name fails to resolve. */
     private static final class LoopbackOnlyDnsResolver implements DnsResolver {
         @Override
-        public java.net.InetAddress[] resolve(String host) throws UnknownHostException {
+        public InetAddress[] resolve(String host) throws UnknownHostException {
             if (!DemoTargetPolicy.SELF_HOST.equals(host)) {
                 throw new UnknownHostException("not a demo loopback host: " + host);
             }
-            return new java.net.InetAddress[] {
-                java.net.InetAddress.getByAddress(new byte[] {127, 0, 0, 1})
+            return new InetAddress[] {
+                InetAddress.getByAddress(new byte[] {127, 0, 0, 1})
             };
         }
 
@@ -153,9 +154,9 @@ public final class HttpTaskInvoker implements TaskInvoker {
         }
 
         @Override
-        public java.net.InetAddress[] resolve(String host) throws UnknownHostException {
+        public InetAddress[] resolve(String host) throws UnknownHostException {
             try {
-                return guard.resolveAndValidateHost(host).toArray(new java.net.InetAddress[0]);
+                return guard.resolveAndValidateHost(host).toArray(new InetAddress[0]);
             } catch (SsrfBlockedException e) {
                 UnknownHostException blocked = new UnknownHostException(e.getMessage());
                 blocked.initCause(e);

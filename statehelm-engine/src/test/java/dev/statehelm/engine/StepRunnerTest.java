@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.statehelm.targets.InvocationResult;
+import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -110,7 +111,7 @@ class StepRunnerTest {
         try (var h = new EngineHarness("""
                 {"StartAt":"A","States":{"A":{"Type":"Pass","Next":"B"},"B":{"Type":"Succeed"}}}""")) {
             String arn = h.start("{}");
-            var claimed = new StepClaimRepository(h.jdbc).claim("old-worker", 1, java.time.Duration.ofSeconds(30)).get(0);
+            var claimed = new StepClaimRepository(h.jdbc).claim("old-worker", 1, Duration.ofSeconds(30)).get(0);
             // Simulate: the lease expired and another worker claimed the step again.
             h.jdbc.sql("UPDATE step_jobs SET attempt = attempt + 1 WHERE id = :id").param("id", claimed.id()).update();
             h.engine.runner().process(claimed);

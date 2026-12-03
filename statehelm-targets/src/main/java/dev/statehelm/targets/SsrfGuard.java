@@ -46,6 +46,7 @@ public final class SsrfGuard {
         this.dnsResolver = Objects.requireNonNull(dnsResolver, "dnsResolver must not be null");
     }
 
+    /** Whether loopback, private and link-local targets are permitted (development only). */
     public boolean isAllowPrivateAddresses() {
         return allowPrivateAddresses;
     }

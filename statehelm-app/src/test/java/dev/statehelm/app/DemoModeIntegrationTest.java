@@ -7,9 +7,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -185,7 +187,7 @@ class DemoModeIntegrationTest extends DemoIntegrationBase {
     @Test
     void tooManyParallelBranchesAreRejected() throws Exception {
         String branch = "{\"StartAt\":\"P\",\"States\":{\"P\":{\"Type\":\"Pass\",\"End\":true}}}";
-        String branches = String.join(",", java.util.Collections.nCopies(11, branch));
+        String branches = String.join(",", Collections.nCopies(11, branch));
         assertInvalid("{\"StartAt\":\"F\",\"TimeoutSeconds\":10,\"States\":{\"F\":{\"Type\":\"Parallel\","
                 + "\"Branches\":[" + branches + "],\"End\":true}}}", "10 Parallel branches");
     }
@@ -202,7 +204,7 @@ class DemoModeIntegrationTest extends DemoIntegrationBase {
 
     @Test
     void mapItemsAboveTheCapAreRejected() throws Exception {
-        String items = java.util.stream.IntStream.range(0, 21).mapToObj(Integer::toString)
+        String items = IntStream.range(0, 21).mapToObj(Integer::toString)
                 .collect(Collectors.joining(","));
         assertInvalid("{\"StartAt\":\"M\",\"TimeoutSeconds\":10,\"States\":{\"M\":{\"Type\":\"Map\",\"Items\":[" + items
                 + "],\"ItemProcessor\":{\"StartAt\":\"P\",\"States\":{\"P\":{\"Type\":\"Pass\",\"End\":true}}},"
@@ -215,7 +217,7 @@ class DemoModeIntegrationTest extends DemoIntegrationBase {
         Resp big = start("demo-linear", "{\"blob\":\"" + "x".repeat(65_600) + "\"}", client);
         assertThat(big.status()).isEqualTo(400);
         assertThat(big.type()).isEqualTo("ValidationException");
-        String items = java.util.stream.IntStream.range(0, 21).mapToObj(Integer::toString)
+        String items = IntStream.range(0, 21).mapToObj(Integer::toString)
                 .collect(Collectors.joining(","));
         Resp arr = start("demo-linear", "{\"items\":[" + items + "]}", client);
         assertThat(arr.status()).isEqualTo(400);
