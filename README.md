@@ -1,69 +1,113 @@
 # Statehelm
 
-A self-hosted, open-source workflow engine that is **ASL-compatible** and **AWS Step Functions API-compatible**, running on PostgreSQL 16.
+A self-hosted workflow engine that is **ASL-compatible** and **AWS Step Functions API-compatible**, backed only by PostgreSQL 16.
 
-Point the AWS CLI, `boto3` or Terraform at Statehelm with `--endpoint-url` and run Amazon States Language state machines on your own infrastructure, with no per-transition pricing.
+Point the AWS CLI, `boto3` or Terraform at Statehelm with `--endpoint-url`, and run Amazon States Language state machines on infrastructure you control, with no per-transition pricing. A built-in Studio UI draws each state machine as a graph and updates it live while it runs.
 
-> **Status: M1 to M4 complete.** You can run state machines end to end, watch them run live in the Studio UI, and deploy a locked-down public demo. The engine, AWS API, HTTP/SQS targets, boto3 conformance suite, crash-recovery test, benchmarks and UI are done. CI runs the Java tests, the boto3 suite and the chaos test.
+> **Status: early (0.1).** The core engine, the 14 Step Functions RPC actions and the Studio UI work, and the engine survives replica crashes in a repeatable test. It supports a subset of ASL, it has not been run under production load, and a few integrations are untested (see [Known gaps](#known-gaps)).
 
-Statehelm is a clean-room implementation. It does not use AWS Step Functions Local code and does not reproduce the Amazon States Language specification text.
+Statehelm is a clean-room implementation. It does not use AWS Step Functions Local code and does not reproduce the Amazon States Language specification text. It is not affiliated with Amazon Web Services; see `NOTICE`.
 
-## What works today
+## Why it exists
 
-- **ASL compiler** (`statehelm-asl`): parser and validator, JSONPath (`InputPath`, `Parameters`, `ResultSelector`, `ResultPath`, `OutputPath`, `$$` context), `States.*` intrinsics (`Format`, `UUID`, `Array`, `JsonToString`, `StringToJson`, `MathAdd`), `Choice` and `Retry` evaluators. 15 golden fixtures cover all eight state types.
-- **Durable engine** (`statehelm-engine`): `FOR UPDATE SKIP LOCKED` step claiming, durable `Wait`, `Retry`/`Catch`, `Parallel` and `Map` through join barriers (with `MaxConcurrency`), a lease reaper, `.waitForTaskToken` with timeouts and heartbeats, `TimeoutSeconds` per task and per state machine, and `StartSyncExecution`.
-- **Targets** (`statehelm-targets`): virtual-thread HTTP invoker with an SSRF guard that validates the resolved address inside the HTTP client's DNS lookup (so DNS rebinding cannot swap the address), redirects disabled, response size cap. SQS through an optional AWS SDK adapter (`statehelm.sqs.enabled`, off by default).
-- **API** (`statehelm-api`): all 14 Step Functions RPC actions on `POST /`, AWS JSON 1.0 errors, SigV4 verification (plus `DEV_BYPASS` for local use), request size limits, and a Postgres-backed SSE stream of execution events (replay, `Last-Event-ID`).
-- **Tests:** about 280 JUnit tests, a 29-test `boto3` conformance suite (`tests/boto3-compat/`), and a 3-replica crash-recovery test (`tests/chaos/run.sh`): 200 executions with 8 `SIGKILL`s gave 200 SUCCEEDED, 0 lost transitions, 0 duplicate events.
-
-## Known gaps
-
-- Terraform `aws_sfn_state_machine` works only through a test shim (`infra/terraform-test/`). The AWS provider also calls `ValidateStateMachineDefinition`, `ListStateMachineVersions`, `ListTagsForResource`, `TagResource` and `UntagResource`, which the API does not implement yet.
-- `traceHeader` on `StartExecution` is accepted and dropped.
-- SQS has not been tested against a real queue.
-- CI does not build the Docker image or the UI yet, and the Cloudflare Tunnel deployment has not been tested end to end.
-
-## Roadmap
-
-| Milestone | Scope | Status |
-| :-- | :-- | :-- |
-| M1 | Core, ASL compiler, API skeleton | Done |
-| M2 | Durable engine, targets, API handlers, `boto3` suite | Done |
-| M3 | Crash-recovery test, Terraform test, CI, `k6` benchmarks | Done |
-| M4 | Live DAG debugger (React Flow), SSRF-locked demo mode, Docker Compose + Cloudflare Tunnel | Done (tunnel untested) |
-
-Out of scope for v1: distributed S3 Map, JSONata, activity polling and the 200+ native AWS service integrations.
+- **Cost and control.** Step Functions Standard bills per state transition. Statehelm runs the same style of state machine on a Postgres you already operate.
+- **Same tools.** The API speaks the Step Functions JSON 1.0 protocol with SigV4, so existing SDK code and Terraform configurations need only a different endpoint.
+- **One moving part.** Postgres is the only datastore. No queue, cache or coordinator service sits next to it.
+- **Durable by construction.** Every step is a row. If a replica dies, another one resumes the work.
 
 ## Quick start
+
+With Docker:
+
+```sh
+docker compose up -d --build        # Postgres, the app (Studio UI included) and Prometheus
+open http://localhost:8080          # Studio
+```
+
+The compose file publishes ports on `127.0.0.1` only. The default `STATEHELM_AUTH_MODE=DEV_BYPASS` skips signature checks, which is fine on your own machine and not on an exposed one.
+
+Create and run a state machine with `boto3`:
+
+```python
+import boto3, json, time
+
+sfn = boto3.client(
+    "stepfunctions",
+    endpoint_url="http://localhost:8080",
+    region_name="us-east-1",
+    aws_access_key_id="local",
+    aws_secret_access_key="local",
+)
+machine = sfn.create_state_machine(
+    name="hello",
+    roleArn="arn:aws:iam::123456789012:role/unused",
+    definition=json.dumps({
+        "StartAt": "Greet",
+        "States": {"Greet": {"Type": "Pass", "Result": "hello", "End": True}},
+    }),
+)
+run = sfn.start_execution(stateMachineArn=machine["stateMachineArn"], input="{}")
+while (status := sfn.describe_execution(executionArn=run["executionArn"])["status"]) == "RUNNING":
+    time.sleep(0.5)
+print(status)  # SUCCEEDED
+```
+
+From source (JDK 21 and Docker):
 
 ```sh
 docker compose up -d postgres
 mvn -pl statehelm-app -am package -DskipTests
-STATEHELM_AUTH_MODE=DEV_BYPASS java -jar statehelm-app/target/statehelm-app-0.1.0-SNAPSHOT.jar
-
-aws stepfunctions list-state-machines --endpoint-url http://localhost:8080 --region us-east-1
+STATEHELM_DB_URL=jdbc:postgresql://localhost:5433/statehelm \
+  java -jar statehelm-app/target/statehelm-app-0.1.0-SNAPSHOT.jar
 ```
 
-`DEV_BYPASS` skips signature checks, so use it only on a machine you control. Any AWS SDK or `boto3` client works the same way with `endpoint_url`.
+## What is supported
+
+| Area | Supported |
+| :-- | :-- |
+| API actions | `CreateStateMachine`, `UpdateStateMachine`, `DeleteStateMachine`, `DescribeStateMachine`, `ListStateMachines`, `StartExecution`, `StartSyncExecution`, `StopExecution`, `DescribeExecution`, `ListExecutions`, `GetExecutionHistory`, `SendTaskSuccess`, `SendTaskFailure`, `SendTaskHeartbeat` |
+| States | `Task`, `Choice`, `Wait`, `Pass`, `Parallel`, `Map` (inline, with `MaxConcurrency`), `Succeed`, `Fail` |
+| Data flow | `InputPath`, `Parameters`, `ResultSelector`, `ResultPath`, `OutputPath`, the `$$` context object |
+| Intrinsics | `States.Format`, `States.UUID`, `States.Array`, `States.JsonToString`, `States.StringToJson`, `States.MathAdd` |
+| Error handling | `Retry` (exponential backoff with jitter), `Catch`, `TimeoutSeconds`, `HeartbeatSeconds`, `.waitForTaskToken` |
+| Task targets | HTTP and HTTPS endpoints, and SQS through an optional AWS SDK adapter (`statehelm.sqs.enabled`) |
+
+Not supported: distributed S3 Map, JSONata, activity polling (`GetActivityTask`) and the 200+ native AWS service integrations.
 
 ## Studio UI
 
-`ui/` is a React 19 + TypeScript + React Flow app served from the Spring Boot JAR at `/`. Pick a state machine to see its graph (Choice branches, dashed Catch edges, collapsible Parallel and Map groups), start an execution, and watch states turn blue, green or red as events stream in. Click a state to see its Input, Output and a JSON diff. Reads use the same AWS JSON RPC as any SDK, live updates use `GET /api/executions/{arn}/events` (SSE).
+`ui/` is a React 19, TypeScript and React Flow app that the Spring Boot application serves at `/`. Pick a state machine to see its graph (labelled Choice branches, dashed Catch edges, collapsible Parallel and Map groups), start an execution, and watch states turn blue, green or red as events stream in. Selecting a state shows its input, its output and a diff between them. Reads use the same JSON RPC as any SDK, and live updates come from `GET /api/executions/{arn}/events` (server-sent events with replay and `Last-Event-ID`).
 
-```sh
-docker compose up -d --build        # postgres + app (UI included) + prometheus
-open http://localhost:8080
+For UI development: `cd ui && npm ci && npm run mock`, then `npm run dev`.
+
+## Design
+
+PostgreSQL is the single source of truth, and any number of replicas can run against it.
+
+```
+statehelm-core/      sealed AslState AST, contracts, error types, Flyway migrations
+statehelm-asl/       ASL parser, validator, JSONPath, intrinsics, interpreter
+statehelm-engine/    step claiming, Wait, Retry/Catch, join barriers, lease reaper
+statehelm-targets/   HTTP and SQS invokers, SSRF guard, waitForTaskToken
+statehelm-api/       AWS-style RPC endpoint, SigV4, SSE, demo-mode guards
+statehelm-app/       Spring Boot application that wires the modules together
+ui/                  Studio UI
+tests/               boto3 conformance suite, crash-recovery test
+bench/               k6 benchmarks
+infra/               Terraform smoke test
 ```
 
-Local UI development: `cd ui && npm ci && npm run mock` (mock server on 8080), then `npm run dev`.
+- A replica claims due steps with `SELECT ... FOR UPDATE SKIP LOCKED` in a single statement, takes a lease, and runs the step outside any transaction.
+- Applying a step's result (history events, marking the step done, creating the next step) is one transaction, guarded by the step's status and attempt number.
+- If a replica dies, its lease expires and a reaper returns the step to `PENDING`. Steps therefore run **at least once**, and task targets must tolerate a repeated call.
+- `Parallel` and `Map` branches join through an atomic `remaining_count` decrement, so exactly one branch advances the parent state.
+- The SSRF guard checks the address the HTTP client is about to connect to, not a separate earlier lookup, so DNS rebinding cannot swap it.
 
-## Public demo mode
-
-`statehelm.demo.enabled=true` turns on guards for an internet-facing sandbox: HTTP task targets are limited to a built-in set of `/demo/*` endpoints (checked before any DNS lookup), SQS is off, and there are rate limits, input and definition size caps, execution caps and a TTL purge of demo data. Three example machines are seeded. The demo has no signing credentials in the browser, so it runs with `DEV_BYPASS` and `statehelm.demo.allow-anonymous=true`; the guards, not authentication, protect it. Run it only behind the tunnel overlay (`docker-compose.demo.yml`, no published host ports). See `docs/deploy.md`, including the pre-launch security checklist.
+Details, diagrams and the reasoning behind these choices are in `docs/`.
 
 ## Performance
 
-Measured on an M4 Pro MacBook (24 GB) with Postgres, the replicas and the load generator all on the same machine, 32 virtual users (`bench/`, `k6`). Run-to-run variance is high, see `bench/results/RESULTS.md`.
+One run per row on an Apple M4 Pro laptop (24 GB), with Postgres, the replicas, a stub target and the `k6` load generator all on the same machine, 32 virtual users, 30 seconds each. Treat the numbers as a floor, and note the high run-to-run variance described in `bench/results/RESULTS.md`.
 
 | Machine | Replicas | Transitions/s | p99 latency |
 | :-- | :-- | :-- | :-- |
@@ -72,40 +116,20 @@ Measured on an M4 Pro MacBook (24 GB) with Postgres, the replicas and the load g
 | Task (HTTP) | 1 | 234 | 675 ms |
 | Task (HTTP) | 3 | 394 | 643 ms |
 
-## Architecture
+Latency is dominated by the 200 ms default poll interval and the shared machine, not by Postgres. No other engine was measured, so there are no comparison numbers.
 
-PostgreSQL is the single source of truth. There is no Redis or Kafka.
-
-```
-statehelm-core/      sealed AslState AST, contracts, error types, Flyway migrations
-statehelm-asl/       ASL parser, validator, JSONPath, intrinsics, interpreter
-statehelm-engine/    SKIP LOCKED worker loop, Wait, Retry/Catch, barriers, lease reaper
-statehelm-targets/   virtual-thread HTTP/SQS invoker, SSRF guard, waitForTaskToken
-statehelm-api/       AWS-style RPC endpoint, SigV4, SSE
-statehelm-app/       Spring Boot executable wiring all modules
-tests/               boto3 conformance suite, chaos test
-bench/               k6 benchmarks
-infra/               Terraform smoke test
-ui/                  Studio UI (React 19 + React Flow)
-docs/deploy.md       Docker Compose and demo deployment
-```
-
-Workers claim `PENDING` step jobs with `SELECT ... FOR UPDATE SKIP LOCKED`, take a lease, and run the step. If a replica dies, its lease expires and the job becomes claimable again, so steps must be safe to retry. Parallel and Map branches join through an atomic `remaining_count` decrement on `join_barriers`. See `docs/architecture.excalidraw` for the diagram.
-
-**Stack:** Java 21, Spring Boot 3.4+ with virtual threads, Spring `JdbcClient` and Flyway (no JPA on the hot path), Jackson, Jayway JsonPath, Micrometer with Prometheus.
-
-## Build and test
-
-Requirements: Java 21, Maven, and Docker (Testcontainers starts `postgres:16-alpine`).
+## Testing
 
 ```sh
-mvn test                           # whole workspace
-mvn -pl statehelm-asl -am test     # one module and its dependencies
-tests/chaos/run.sh                 # 3-replica SIGKILL crash-recovery test
-cd ui && npm ci && npm test        # Studio UI unit tests
+mvn test                           # all modules; Testcontainers starts postgres:16-alpine
+tests/chaos/run.sh                 # 3 replicas, random SIGKILLs, then checks every execution
+cd ui && npm ci && npm test        # UI unit tests
 ```
 
-The `boto3` suite is described in `tests/boto3-compat/README.md`; CI runs it against the built jar.
+- About 280 JUnit tests across the modules.
+- A 29-test `boto3` conformance suite (`tests/boto3-compat/`) that runs against the built application.
+- A crash-recovery test: 200 executions across 3 replicas with 8 `SIGKILL`s ended with all 200 succeeded, no lost transitions, no duplicate events and no stuck steps.
+- CI runs the Java tests, the `boto3` suite and the crash-recovery test on every push.
 
 ## Configuration
 
@@ -114,13 +138,30 @@ Defaults live in `statehelm-app/src/main/resources/application.yml`.
 | Variable | Default | Purpose |
 | :-- | :-- | :-- |
 | `STATEHELM_DB_URL` | `jdbc:postgresql://localhost:5432/statehelm` | PostgreSQL JDBC URL |
-| `STATEHELM_DB_USER` / `STATEHELM_DB_PASSWORD` | `statehelm` / `statehelm` | Database credentials |
-| `STATEHELM_AUTH_MODE` | `DEV_BYPASS` | `DEV_BYPASS` skips signature checks and is for local use only. Use SigV4 mode anywhere else. |
+| `STATEHELM_DB_USER` / `STATEHELM_DB_PASSWORD` | `statehelm` / `statehelm` | Database credentials. Change them outside local development. |
+| `STATEHELM_AUTH_MODE` | `DEV_BYPASS` | `DEV_BYPASS` skips signature checks (local use only). Use SigV4 mode on any shared or exposed instance. |
 | `STATEHELM_REGION` | `us-east-1` | Region expected in SigV4 credential scopes |
-| `statehelm.sqs.enabled` | `false` | Turns on the AWS SDK SQS adapter (credentials from the default AWS chain) |
+| `STATEHELM_BIND_ADDRESS` | `127.0.0.1` | Address the HTTP server binds to |
+| `statehelm.sqs.enabled` | `false` | Enables the AWS SDK SQS adapter (credentials from the default AWS chain) |
 
 Metrics are exposed at `/actuator/prometheus`.
 
-## Contributing
+## Public demo mode
 
-Project and worker rules, including module boundaries, are in `CLAUDE.md`. Milestone status and handoff notes are in `HANDOFF.md`.
+`statehelm.demo.enabled=true` prepares an instance for the public internet: HTTP task targets are limited to a few built-in `/demo/*` endpoints (checked before any DNS lookup), SQS is off, and there are rate limits, size and count caps, and an hourly purge of demo data. The demo runs anonymously, so its guards, not authentication, protect it. Deploy it only as described in `docs/deploy.md`, which includes a pre-launch security checklist.
+
+## Known gaps
+
+- The AWS Terraform provider also calls `ValidateStateMachineDefinition`, `ListStateMachineVersions`, `ListTagsForResource`, `TagResource` and `UntagResource`, which are not implemented. `infra/terraform-test/` passes only through a test shim.
+- `traceHeader` on `StartExecution` is accepted and dropped.
+- SQS support has not been tested against a real queue.
+- Demo-mode execution caps are enforced per process, so several replicas could slightly exceed them.
+- The Cloudflare Tunnel deployment in `docs/deploy.md` has not been tested end to end.
+
+## Contributing and security
+
+See `CONTRIBUTING.md` for how to build, test and propose changes, and `SECURITY.md` for reporting vulnerabilities.
+
+## License
+
+Apache License 2.0. See `LICENSE` and `NOTICE`.
