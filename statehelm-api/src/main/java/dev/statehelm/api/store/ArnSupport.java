@@ -21,10 +21,12 @@ public final class ArnSupport {
         this.accountId = accountId;
     }
 
+    /** Builds the state machine ARN for this region and account. */
     public String stateMachineArn(String name) {
         return "arn:aws:states:" + region + ":" + accountId + ":stateMachine:" + name;
     }
 
+    /** Builds the execution ARN for this region and account. */
     public String executionArn(String stateMachineName, String executionName) {
         return "arn:aws:states:" + region + ":" + accountId + ":execution:" + stateMachineName + ":" + executionName;
     }

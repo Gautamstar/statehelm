@@ -38,5 +38,5 @@ export const listExecutions = async (stateMachineArn: string) =>
 export const startExecution = (stateMachineArn: string, input: string) =>
   rpc<{ executionArn: string; startDate?: number }>('StartExecution', { stateMachineArn, input });
 
-/** SSE URL for an execution (contract: HANDOFF section 13). */
+/** SSE URL for an execution (contract: docs/architecture.md, SSE event stream). */
 export const eventsUrl = (executionArn: string) => `${base()}/api/executions/${encodeURIComponent(executionArn)}/events`;

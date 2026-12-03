@@ -8,7 +8,7 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
-/** Regression tests for the M2 audit findings: early callbacks, token timeouts, poison steps, permits. */
+/** Regression tests for: early callbacks, token timeouts, poison steps, permits. */
 class AuditFixesTest {
 
     private static final String TOKEN_TASK = """

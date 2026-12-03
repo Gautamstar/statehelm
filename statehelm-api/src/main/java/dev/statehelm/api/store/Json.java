@@ -11,6 +11,7 @@ public final class Json {
     private Json() {
     }
 
+    /** Returns a non-empty string field or throws a ValidationException naming it. */
     public static String requiredText(JsonNode body, String field) {
         JsonNode n = body.get(field);
         if (n == null || n.isNull() || !n.isTextual() || n.asText().isEmpty()) {
@@ -21,11 +22,13 @@ public final class Json {
         return n.asText();
     }
 
+    /** Returns a field as text, or null when it is absent or JSON null. */
     public static String optionalText(JsonNode body, String field) {
         JsonNode n = body.get(field);
         return n == null || n.isNull() ? null : n.asText();
     }
 
+    /** Returns a field as an int, or 0 when it is absent or JSON null. */
     public static int optionalInt(JsonNode body, String field) {
         JsonNode n = body.get(field);
         return n == null || n.isNull() ? 0 : n.asInt();

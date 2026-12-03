@@ -17,6 +17,7 @@ public class DemoRunningCounter {
         this.jdbc = jdbc;
     }
 
+    /** Number of RUNNING executions across all clients. */
     public int runningTotal() {
         return jdbc.sql("SELECT count(*) FROM executions WHERE status = 'RUNNING'").query(Integer.class).single();
     }
@@ -39,6 +40,7 @@ public class DemoRunningCounter {
         return running.size();
     }
 
+    /** Remembers which client started the execution so it counts against that client's limit. */
     public void record(String executionArn, String client) {
         clientByArn.put(executionArn, client);
     }

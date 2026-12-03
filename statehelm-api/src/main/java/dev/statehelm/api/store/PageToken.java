@@ -27,8 +27,11 @@ public record PageToken(Instant timestamp, String arn) {
         }
     }
 
+    private static final int DEFAULT_PAGE_SIZE = 100;
+    private static final int MAX_PAGE_SIZE = 1000;
+
     /** Clamps a client supplied maxResults (0 or absent means the default) to the AWS range. */
     public static int pageSize(int requested) {
-        return requested <= 0 ? 100 : Math.min(requested, 1000);
+        return requested <= 0 ? DEFAULT_PAGE_SIZE : Math.min(requested, MAX_PAGE_SIZE);
     }
 }

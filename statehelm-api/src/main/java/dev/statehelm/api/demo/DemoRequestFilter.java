@@ -9,7 +9,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -33,10 +35,10 @@ public final class DemoRequestFilter extends OncePerRequestFilter {
     private final DemoClientResolver clients;
     private final TokenBucketRateLimiter sseLimiter;
     private final ObjectMapper mapper;
-    private final java.util.function.Supplier<ExecutionCommands> commands;
+    private final Supplier<ExecutionCommands> commands;
 
     public DemoRequestFilter(DemoClientResolver clients, DemoProperties props, ObjectMapper mapper,
-                             java.util.function.Supplier<ExecutionCommands> commands) {
+                             Supplier<ExecutionCommands> commands) {
         this.clients = clients;
         this.sseLimiter = new TokenBucketRateLimiter(props.sseConnectsPerMinute());
         this.mapper = mapper;
@@ -100,7 +102,7 @@ public final class DemoRequestFilter extends OncePerRequestFilter {
         }
         var names = request.getHeaderNames();
         while (names != null && names.hasMoreElements()) {
-            if (FORWARDING_HEADERS.contains(names.nextElement().toLowerCase(java.util.Locale.ROOT))) {
+            if (FORWARDING_HEADERS.contains(names.nextElement().toLowerCase(Locale.ROOT))) {
                 return false;
             }
         }

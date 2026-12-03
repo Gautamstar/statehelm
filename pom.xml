@@ -19,6 +19,15 @@
     <name>Statehelm</name>
     <description>Open-source, self-hosted, ASL-compatible and AWS Step Functions API-compatible workflow engine backed by PostgreSQL 16.</description>
 
+    <url>https://github.com/Gautamstar/statehelm</url>
+    <licenses>
+        <license>
+            <name>Apache License, Version 2.0</name>
+            <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+
     <modules>
         <module>statehelm-core</module>
         <module>statehelm-asl</module>

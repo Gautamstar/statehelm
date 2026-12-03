@@ -28,3 +28,7 @@ Thumbs.db
 .env.*
 !.env.example
 statehelm-app/src/main/resources/static/
+
+
+# Local tool settings
+.claude/
