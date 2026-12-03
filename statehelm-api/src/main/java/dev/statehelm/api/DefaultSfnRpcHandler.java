@@ -8,7 +8,7 @@ import dev.statehelm.core.error.AwsStepFunctionsException;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
- * Fallback M1 {@link SfnRpcHandler} active until the durable {@code statehelm-engine} implementation is wired.
+ * Fallback {@link SfnRpcHandler} used when no durable engine is wired.
  * Validates ASL definitions when {@link AslDefinitionCompiler} is present on the classpath and otherwise reports
  * {@code NotImplementedException}.
  */

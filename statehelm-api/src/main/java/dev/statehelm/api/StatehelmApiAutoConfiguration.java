@@ -18,7 +18,7 @@ import org.springframework.context.annotation.Bean;
 public class StatehelmApiAutoConfiguration {
 
     /**
-     * Registers the fallback M1 {@link SfnRpcHandler} when no engine or custom handler bean is present.
+     * Registers the fallback {@link SfnRpcHandler} when no engine or custom handler bean is present.
      */
     @Bean
     @ConditionalOnMissingBean(SfnRpcHandler.class)

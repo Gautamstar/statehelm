@@ -1,6 +1,5 @@
 package dev.statehelm.engine;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.statehelm.asl.RetryPolicy;
 import dev.statehelm.targets.TaskInvoker;
@@ -8,7 +7,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Function;
 import javax.sql.DataSource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
@@ -32,10 +30,8 @@ public final class ExecutionEngine implements AutoCloseable {
     private final StepRepository steps;
     private final StepRunner runner;
     private final LeaseReaper reaper;
-    private final StateExecutor executor;
-    private final TransitionService transitions;
     private final TokenTimeoutSweeper tokenSweeper;
-    private final TaskTokenRepository tokenRepo;
+    private final TaskTokenCallbacks tokenCallbacks;
     private final ExecutionTerminator terminator;
     private final ExecutionTimeoutSweeper executionSweeper;
 
@@ -44,9 +40,10 @@ public final class ExecutionEngine implements AutoCloseable {
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         this.events = new EventWriter(jdbc);
         this.steps = new StepRepository(jdbc);
-        this.tokenRepo = new TaskTokenRepository(jdbc);
-        this.executor = new StateExecutor(invoker, config, this.tokenRepo, new RetryPolicy());
-        this.transitions = new TransitionService(jdbc, tx, steps, events, executor);
+        TaskTokenRepository tokenRepo = new TaskTokenRepository(jdbc);
+        StateExecutor executor = new StateExecutor(invoker, config, tokenRepo, new RetryPolicy());
+        TransitionService transitions = new TransitionService(jdbc, tx, steps, events, executor);
+        this.tokenCallbacks = new TaskTokenCallbacks(jdbc, tx, steps, executor, transitions, tokenRepo);
         this.tokenSweeper = new TokenTimeoutSweeper(jdbc, tx, steps, executor, transitions);
         this.terminator = new ExecutionTerminator(jdbc, events);
         this.executionSweeper = new ExecutionTimeoutSweeper(jdbc, tx, terminator);
@@ -152,91 +149,17 @@ public final class ExecutionEngine implements AutoCloseable {
 
     /** Completes a {@code .waitForTaskToken} task successfully with {@code outputJson}. */
     public void sendTaskSuccess(String token, String outputJson) {
-        JsonNode result;
-        try {
-            result = Json.parse(outputJson);
-        } catch (IllegalArgumentException e) {
-            throw new EngineException("InvalidOutput", e.getMessage());
-        }
-        ObjectNode early = Json.MAPPER.createObjectNode();
-        early.put("token", token);
-        early.put("kind", "success");
-        early.set("output", result);
-        resolveToken(token, "SUCCEEDED", c -> executor.finishTask(c, token, result), early);
+        tokenCallbacks.success(token, outputJson);
     }
 
     /** Validates that the token is pending and its step is WAITING_TOKEN on it, then pushes its heartbeat deadline forward. */
     public void sendTaskHeartbeat(String token) {
-        var row = jdbc.sql("""
-                        SELECT t.status, j.status, j.retry_state->>'token', j.id
-                        FROM task_tokens t JOIN step_jobs j ON j.id = t.step_job_id WHERE t.token = :t
-                        """)
-                .param("t", token)
-                .query((rs, n) -> new String[] {rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)}).optional()
-                .orElseThrow(() -> new EngineException("InvalidToken", "The provided task token is not valid"));
-        if (!"PENDING".equals(row[0])) {
-            throw new EngineException("TaskTimedOut", "The task token is no longer pending");
-        }
-        if (!"WAITING_TOKEN".equals(row[1]) || !token.equals(row[2])) {
-            throw new EngineException("InvalidToken", "The provided task token is not valid");
-        }
-        steps.load(UUID.fromString(row[3]), null).map(executor::heartbeatInterval)
-                .ifPresent(interval -> tokenRepo.touchHeartbeat(token, interval));
+        tokenCallbacks.heartbeat(token);
     }
 
     /** Fails a {@code .waitForTaskToken} task; Retry and Catch rules of the state still apply. */
     public void sendTaskFailure(String token, String error, String cause) {
-        String err = error == null || error.isBlank() ? "States.TaskFailed" : error;
-        String why = cause == null ? "" : cause;
-        ObjectNode early = Json.MAPPER.createObjectNode();
-        early.put("token", token);
-        early.put("kind", "failure");
-        early.put("error", err);
-        early.put("cause", why);
-        resolveToken(token, "FAILED", c -> executor.onError(c, err, why), early);
-    }
-
-    /**
-     * Resolves a token. When the step is still IN_FLIGHT (the callback beat the invoker's return) the
-     * result is recorded on the step and applied by {@code TransitionService.awaitToken} in the
-     * transaction that would otherwise park it. The execution row is locked first, like every writer.
-     */
-    private void resolveToken(String token, String newStatus, Function<StepContext, Outcome> outcome,
-            ObjectNode early) {
-        tx.executeWithoutResult(status -> {
-            String arn = jdbc.sql("SELECT execution_arn FROM task_tokens WHERE token = :t").param("t", token)
-                    .query(String.class).optional()
-                    .orElseThrow(() -> new EngineException("InvalidToken", "The provided task token is not valid"));
-            jdbc.sql("SELECT status FROM executions WHERE arn = :a FOR UPDATE").param("a", arn).query(String.class).optional();
-            var found = jdbc.sql("SELECT step_job_id, status FROM task_tokens WHERE token = :t FOR UPDATE")
-                    .param("t", token).query((rs, n) -> new String[] {rs.getString(1), rs.getString(2)}).optional()
-                    .orElseThrow(() -> new EngineException("InvalidToken", "The provided task token is not valid"));
-            if (!"PENDING".equals(found[1])) {
-                throw new EngineException("TaskTimedOut", "The task token is no longer pending");
-            }
-            StepContext c = steps.load(UUID.fromString(found[0]), null)
-                    .orElseThrow(() -> new EngineException("InvalidToken", "The provided task token is not valid"));
-            if ("WAITING_TOKEN".equals(c.status()) && token.equals(c.retryState().path("token").asText(null))) {
-                jdbc.sql("UPDATE task_tokens SET status = :s WHERE token = :t").param("s", newStatus).param("t", token).update();
-                transitions.applyInTx(c, outcome.apply(c));
-            } else if ("IN_FLIGHT".equals(c.status())) {
-                recordEarlyResult(c, token, early);
-            } else {
-                throw new EngineException("InvalidToken", "The provided task token is not valid");
-            }
-        });
-    }
-
-    private void recordEarlyResult(StepContext c, String token, ObjectNode early) {
-        if (token.equals(c.retryState().path("earlyResult").path("token").asText(null))) {
-            throw new EngineException("TaskTimedOut", "The task token was already resolved");
-        }
-        jdbc.sql("""
-                        UPDATE step_jobs
-                        SET retry_state = jsonb_set(retry_state, '{earlyResult}', CAST(:e AS jsonb)), updated_at = NOW()
-                        WHERE id = :id AND status = 'IN_FLIGHT'
-                        """)
-                .param("e", Json.write(early)).param("id", c.jobId()).update();
+        tokenCallbacks.failure(token, error, cause);
     }
 
     /**
@@ -278,6 +201,7 @@ public final class ExecutionEngine implements AutoCloseable {
     }
 
     private static final Duration SYNC_MAX_WAIT = Duration.ofMinutes(5);
+    private static final long AWAIT_POLL_MILLIS = 20;
 
     /**
      * Waits until the execution is terminal, polling its row. The wait is bounded by the state machine's
@@ -303,7 +227,7 @@ public final class ExecutionEngine implements AutoCloseable {
                 executionSweeper.forceTimeOut(executionArn, "Synchronous execution timed out after " + bound.toSeconds() + "s");
                 return describeExecution(executionArn).orElse(r);
             }
-            Thread.sleep(20);
+            Thread.sleep(AWAIT_POLL_MILLIS);
         }
     }
 
