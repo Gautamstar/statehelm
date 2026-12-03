@@ -262,13 +262,14 @@
     setChip("running", "Running");
 
     var chain = Promise.resolve(true);
-    recording.events.forEach(function (e) {
+    recording.events.forEach(function (e, idx) {
       chain = chain.then(function (alive) {
         if (!alive || token !== runId) { return false; }
         announceEl.textContent = SAYS[e.type + ":" + (e.name || "")] || "";
         var li = logEl.querySelector('li[data-id="' + e.id + '"]');
         if (li) { li.setAttribute("data-played", ""); }
-        return apply(state, e, instant, token).then(function () { return wait(instant ? STEP_MS_REDUCED : DWELL_MS, token); });
+        var last = idx === recording.events.length - 1;
+        return apply(state, e, instant, token).then(function () { return last ? true : wait(instant ? STEP_MS_REDUCED : DWELL_MS, token); });
       });
     });
     chain.then(function (alive) {
