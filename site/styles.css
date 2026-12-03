@@ -192,7 +192,8 @@ figcaption { color: var(--muted); font-size: 0.92rem; max-width: 40rem; }
   width: 30px; height: 30px; border-radius: 50%;
   background: #fff; border: 6px solid var(--ink);
 }
-.stop > p { max-width: 38rem; text-wrap: pretty; }
+.stop-head p { max-width: 34rem; text-wrap: pretty; }
+.stop-body > :first-child { margin-top: 0; }
 .fine { color: var(--muted); font-size: 0.95rem; max-width: 38rem; }
 
 /* Tickets: code */
@@ -233,6 +234,23 @@ pre code { background: none; padding: 0; font-size: inherit; }
 .exit:hover { background: var(--ink); color: var(--paper); }
 .terminus { padding-bottom: clamp(2.5rem, 5vw, 4rem); }
 .terminus h2::before { width: 40px; height: 40px; left: calc(-1 * var(--rail) / 2 - 20px); top: 0.08em; background: radial-gradient(circle, var(--ink) 0 7px, #fff 8px); border-width: 6px; }
+
+
+/* Wide screens: heading and intro on the left, the content fills the rest of the width. */
+@media (min-width: 1240px) {
+  .stop {
+    max-width: none;
+    display: grid;
+    grid-template-columns: minmax(15rem, 0.7fr) minmax(0, 1.6fr);
+    column-gap: clamp(2rem, 5vw, 5rem);
+    align-items: start;
+  }
+  .stop-head { position: sticky; top: 1.5rem; }
+  .terminus .stop-head { grid-column: 1 / -1; position: static; }
+  .ticket, .board, .stations, .notices { max-width: none; }
+  .ticket:first-child { margin-top: 0; }
+  .stations { margin-top: 0; }
+}
 
 /* Narrow screens */
 @media (max-width: 1000px) {
