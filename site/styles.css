@@ -299,7 +299,6 @@ pre code { background: none; padding: 0; font-size: inherit; }
 .shot { margin: 1rem 0 0; border: 2px solid var(--ink); background: #fff; max-width: 46rem; }
 .shot img { display: block; width: 100%; max-width: 100%; height: auto; border-bottom: 2px solid var(--ink); }
 .shot figcaption { padding: 0.6rem 1rem; font-size: 0.9375rem; }
-||||||| 5faa66f
 
 /* Crash replay: second figure in the hero, same chip and event list pattern as the first map */
 .btn--outline { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
