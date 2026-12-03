@@ -26,6 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/configure-pages@v6
+      - name: Version the asset URLs so browsers fetch fresh files after a deploy
+        run: |
+          sed -i -E "s#(styles\.css|recording\.js|app\.js)\"#\1?v=${GITHUB_SHA::8}\"#g" site/index.html
+          grep -E "\?v=" site/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

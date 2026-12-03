@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Statehelm: self-hosted workflows on PostgreSQL</title>
 <meta name="description" content="Statehelm runs AWS Step Functions style state machines on a PostgreSQL you already operate. It speaks the Step Functions API (tested with boto3) and needs only Postgres.">
+<link rel="canonical" href="https://gautamstar.github.io/statehelm/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Statehelm">
+<meta property="og:title" content="Statehelm: self-hosted workflows on PostgreSQL">
+<meta property="og:description" content="Statehelm runs AWS Step Functions style state machines on a PostgreSQL you already operate. It speaks the Step Functions API (tested with boto3) and needs only Postgres.">
+<meta property="og:url" content="https://gautamstar.github.io/statehelm/">
+<meta property="og:image" content="https://gautamstar.github.io/statehelm/social-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A transit map line that splits into two branches and joins again, next to the text: Every workflow is a line on a map.">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#fbfbf9">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -127,6 +138,17 @@ print(status)  # SUCCEEDED</code></pre>
           </tr>
         </tbody>
       </table>
+      <figure class="bars" aria-labelledby="bars-cap">
+        <figcaption id="bars-cap">Transitions per second, one run per bar. The table above has the caveats.</figcaption>
+        <div class="bars-grid" role="img" aria-label="Bar chart. Pass-only machine: 374 transitions per second on one replica, 851 on three. HTTP task machine: 234 on one replica, 394 on three.">
+          <p class="bars-group">Pass-only machine</p>
+          <div class="bar" style="--w:43.9%"><span class="bar-label">1 replica</span><span class="bar-fill" style="--c:var(--blue)"></span><span class="bar-value">374</span></div>
+          <div class="bar" style="--w:100%"><span class="bar-label">3 replicas</span><span class="bar-fill" style="--c:var(--blue)"></span><span class="bar-value">851</span></div>
+          <p class="bars-group">Machine with HTTP tasks</p>
+          <div class="bar" style="--w:27.5%"><span class="bar-label">1 replica</span><span class="bar-fill" style="--c:var(--violet)"></span><span class="bar-value">234</span></div>
+          <div class="bar" style="--w:46.3%"><span class="bar-label">3 replicas</span><span class="bar-fill" style="--c:var(--violet)"></span><span class="bar-value">394</span></div>
+        </div>
+      </figure>
       </div>
     </section>
 
