@@ -19,6 +19,8 @@ public final class LeaseReaper implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(LeaseReaper.class);
 
+    private static final int REAP_BATCH_SIZE = 500;
+
     private static final String REAP_SQL = """
             WITH expired AS (
                 SELECT id
@@ -63,7 +65,7 @@ public final class LeaseReaper implements AutoCloseable {
 
     /** Reaps up to one batch of expired leases and returns the ids that went back to PENDING. */
     public List<UUID> reapOnce() {
-        return jdbc.sql(REAP_SQL).param("batchSize", 500).query(UUID.class).list();
+        return jdbc.sql(REAP_SQL).param("batchSize", REAP_BATCH_SIZE).query(UUID.class).list();
     }
 
     /** Starts reaping every {@link EngineConfig#reaperInterval()}. */

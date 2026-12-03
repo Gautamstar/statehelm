@@ -24,6 +24,9 @@ public final class ExecutionEngine implements AutoCloseable {
     /** Handle for a started execution. */
     public record StartedExecution(String executionArn, Instant startDate) {}
 
+    private static final Duration SYNC_MAX_WAIT = Duration.ofMinutes(5);
+    private static final long AWAIT_POLL_MILLIS = 20;
+
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
     private final EventWriter events;
@@ -199,9 +202,6 @@ public final class ExecutionEngine implements AutoCloseable {
                         rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10)))
                 .optional();
     }
-
-    private static final Duration SYNC_MAX_WAIT = Duration.ofMinutes(5);
-    private static final long AWAIT_POLL_MILLIS = 20;
 
     /**
      * Waits until the execution is terminal, polling its row. The wait is bounded by the state machine's

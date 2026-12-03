@@ -28,7 +28,7 @@ public record StateMachineDefinition(
         return Optional.ofNullable(states.get(name));
     }
 
-    /** The state with that name; throws a runtime error naming it when it does not exist. */
+    /** The state with that name; throws IllegalArgumentException when it does not exist. */
     public AslState requireState(String name) {
         AslState state = states.get(name);
         if (state == null) {
