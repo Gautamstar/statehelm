@@ -32,3 +32,7 @@ statehelm-app/src/main/resources/static/
 
 # Local tool settings
 .claude/
+
+# Impeccable working files (design tool); only design.json is kept
+.impeccable/*
+!.impeccable/design.json
