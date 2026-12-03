@@ -45,6 +45,7 @@
       <p class="lede">Statehelm runs AWS Step Functions style state machines on a PostgreSQL you already operate. It speaks the Step Functions API (tested with boto3) and needs only Postgres.</p>
       <div class="actions">
         <button type="button" class="btn" id="ride">Replay a run</button>
+        <button type="button" class="btn btn--outline" id="crash" aria-controls="crash-figure">Replay a crash</button>
         <a class="quiet" href="https://github.com/Gautamstar/statehelm" rel="noopener">Read the source</a>
       </div>
     </div>
@@ -62,6 +63,22 @@
         <ol id="log"></ol>
       </details>
     </figure>
+
+    <figure class="map map--crash" id="crash-figure" aria-labelledby="crash-caption" hidden>
+      <div class="map-bar">
+        <span class="chip" id="crash-chip" data-state="ready"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2.5"/></svg><span id="crash-chip-text">Ready</span></span>
+        <span class="machine">crash-demo, 3 replicas</span>
+      </div>
+      <p class="announce" id="crash-announce" aria-live="polite">Press Replay a crash to play back a recorded run in which one replica is killed.</p>
+      <p class="readout"><span class="readout-label">Time since start</span> <output id="crash-clock">+0.00 s</output></p>
+      <p class="readout"><span class="readout-label">Step lease</span> <span id="crash-lease">No step is leased yet.</span></p>
+      <svg id="crash-map" role="img" aria-label="Three horizontal lanes, one for each replica. Replica 2 runs Validate, then claims Charge and is killed with SIGKILL. After its lease expires, Charge goes back to pending and Replica 1 runs it again. Replica 3 then runs Notify and the execution succeeds. The list of recorded changes below gives the same steps as text."></svg>
+      <figcaption id="crash-caption">Recorded from one real run: three engine replicas on one PostgreSQL, one execution of a three-task machine. Replica 2 was stopped with SIGKILL while it held the step Charge. The step lease was about 11 seconds (a lease setting of 6 seconds plus the task's 5 second timeout) and the reaper ran every second. The long wait is compressed in the replay, and the times shown are the real ones. The task endpoint received the Charge call twice, so a task must tolerate a repeated call. A live demo will replace this recording.</figcaption>
+      <details class="events" id="crash-events">
+        <summary>All recorded changes</summary>
+        <ol id="crash-log"></ol>
+      </details>
+    </figure>
   </section>
 
   <div class="stops">
@@ -76,6 +93,10 @@
         <pre><code>docker compose up -d --build
 open http://localhost:8080</code></pre>
       </div>
+      <figure class="shot">
+        <img src="studio-mid-run.webp" width="1512" height="806" loading="lazy" alt="Statehelm Studio showing the choice-demo state machine as a graph. Validate and Route are green and finished, Approve is blue and running, and AutoApprove, Fallback, Reject and Done are grey and idle. The event log on the right lists six events.">
+        <figcaption>The Studio UI mid-run: the execution has passed Validate and Route and is on the Approve task.</figcaption>
+      </figure>
       <div class="ticket">
         <p class="ticket-head">Python, with boto3</p>
         <pre><code>import boto3, json, time
@@ -102,7 +123,7 @@ while (
     time.sleep(0.5)
 print(status)  # SUCCEEDED</code></pre>
       </div>
-      <p class="fine">The default auth mode skips signature checks. That is fine on your own machine and wrong on an exposed one. The tests use boto3, and other AWS SDKs take the same endpoint override. Terraform needs a test proxy for now (see below).</p>
+      <p class="fine">The default auth mode skips signature checks. That is fine on your own machine and wrong on an exposed one. The tests use boto3, and other AWS SDKs take the same endpoint override. The AWS Terraform provider works too.</p>
       </div>
     </section>
 
@@ -123,13 +144,13 @@ print(status)  # SUCCEEDED</code></pre>
           </tr>
           <tr>
             <th scope="row"><span class="dot" style="--c:var(--violet)"></span>API compatibility</th>
-            <td><strong>29 of 29</strong> passing</td>
-            <td>The official boto3 client against a running engine, across all 14 Step Functions actions in scope.</td>
+            <td><strong>37 of 37</strong> passing</td>
+            <td>The official boto3 client against a running engine, across all 19 Step Functions actions in scope.</td>
           </tr>
           <tr>
             <th scope="row"><span class="dot" style="--c:var(--amber)"></span>Automated checks</th>
             <td><strong>Passing</strong> on every push</td>
-            <td>About 280 Java tests with a real PostgreSQL, the boto3 suite and the crash test all run in CI.</td>
+            <td>About 380 Java tests with a real PostgreSQL, the boto3 suite, the crash test, the UI tests and a Docker image smoke test all run in CI.</td>
           </tr>
           <tr>
             <th scope="row"><span class="dot" style="--c:var(--ink)"></span>Throughput</th>
@@ -192,8 +213,8 @@ print(status)  # SUCCEEDED</code></pre>
       <div class="stop-body">
       <ul class="notices">
         <li>It supports a subset of the language: no JSONata, distributed S3 Map, activity polling or the 200 plus native AWS integrations.</li>
-        <li>Terraform works only through a test proxy, because the AWS provider calls five actions that are not implemented yet.</li>
-        <li>SQS has an adapter and unit tests, but nobody has run it against a real queue.</li>
+        <li>Published state machine versions are not supported, so ListStateMachineVersions always returns an empty list.</li>
+        <li>SQS is tested against ElasticMQ, an SQS-compatible server, but not against AWS SQS itself.</li>
         <li>It has not run under production load. There is one benchmark, on a laptop.</li>
         <li>Steps run at least once, so a target that is not safe to call twice needs its own deduplication.</li>
       </ul>
@@ -215,6 +236,8 @@ print(status)  # SUCCEEDED</code></pre>
 </footer>
 
 <script src="recording.js"></script>
+<script src="recording-crash.js"></script>
+<script src="app-crash.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

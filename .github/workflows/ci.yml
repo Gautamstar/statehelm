@@ -74,3 +74,41 @@ jobs:
       - run: mvn -B -pl statehelm-app -am package -DskipTests
       - run: pip install -r tests/chaos/requirements.txt
       - run: python tests/chaos/run_chaos.py --executions 100 --postgres docker
+
+  ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+  docker-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image from the repo Dockerfile
+        run: docker build -t statehelm-app:ci .
+      - name: Start the stack with the built image
+        run: |
+          # The override points the app service at the tag built above, so compose does not rebuild.
+          printf 'services:\n  app:\n    image: statehelm-app:ci\n' > compose.ci.yml
+          docker compose -f docker-compose.yml -f compose.ci.yml up -d --no-build postgres app
+      - name: Smoke test
+        run: |
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:8080/actuator/health | grep -q '"status":"UP"' && break
+            sleep 2
+          done
+          curl -sf http://localhost:8080/actuator/health | grep -q '"status":"UP"'
+          curl -sf http://localhost:8080/ | grep -qi '<html'
+      - if: failure()
+        run: docker compose -f docker-compose.yml -f compose.ci.yml logs app

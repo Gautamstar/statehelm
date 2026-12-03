@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * HTTP entrypoint exposing the 14 AWS Step Functions JSON 1.0 RPC actions on {@code POST /}.
+ * HTTP entrypoint exposing the 19 AWS Step Functions JSON 1.0 RPC actions on {@code POST /}.
  */
 @RestController
 public class SfnRpcController {

@@ -1,17 +1,21 @@
 # Statehelm
 
+[![CI](https://github.com/Gautamstar/statehelm/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Gautamstar/statehelm/actions/workflows/ci.yml)
+
+Project page: <https://gautamstar.github.io/statehelm/>
+
 A self-hosted workflow engine that is **ASL-compatible** and **AWS Step Functions API-compatible**, backed only by PostgreSQL 16.
 
 Point `boto3` or another AWS SDK at Statehelm with an endpoint override, and run Amazon States Language state machines on infrastructure you control, with no per-transition pricing. A built-in Studio UI draws each state machine as a graph and updates it live while it runs.
 
-> **Status: early (0.1).** The core engine, the 14 Step Functions RPC actions and the Studio UI work, and the engine survives replica crashes in a repeatable test. It supports a subset of ASL, it has not been run under production load, and a few integrations are untested (see [Known gaps](#known-gaps)).
+> **Status: early (0.1).** The core engine, the 19 Step Functions RPC actions and the Studio UI work, and the engine survives replica crashes in a repeatable test. It supports a subset of ASL, it has not been run under production load, and a few integrations are untested (see [Known gaps](#known-gaps)).
 
 Statehelm is a clean-room implementation. It does not use AWS Step Functions Local code and does not reproduce the Amazon States Language specification text. It is not affiliated with Amazon Web Services; see `NOTICE`.
 
 ## Why it exists
 
 - **Cost and control.** Step Functions Standard bills per state transition. Statehelm runs the same style of state machine on a Postgres you already operate.
-- **Same tools.** The API speaks the Step Functions JSON 1.0 protocol with SigV4, so existing SDK code needs only a different endpoint. The test suite uses boto3. Terraform works through a test proxy for now (see Known gaps).
+- **Same tools.** The API speaks the Step Functions JSON 1.0 protocol with SigV4, so existing SDK code needs only a different endpoint. The test suite uses boto3. The AWS Terraform provider works against it (`infra/terraform-test/`).
 - **One moving part.** Postgres is the only datastore. No queue, cache or coordinator service sits next to it.
 - **Durable by construction.** Every step is a row. If a replica dies, another one resumes the work.
 
@@ -67,7 +71,7 @@ STATEHELM_DB_URL=jdbc:postgresql://localhost:5433/statehelm \
 
 | Area | Supported |
 | :-- | :-- |
-| API actions | `CreateStateMachine`, `UpdateStateMachine`, `DeleteStateMachine`, `DescribeStateMachine`, `ListStateMachines`, `StartExecution`, `StartSyncExecution`, `StopExecution`, `DescribeExecution`, `ListExecutions`, `GetExecutionHistory`, `SendTaskSuccess`, `SendTaskFailure`, `SendTaskHeartbeat` |
+| API actions | `CreateStateMachine`, `UpdateStateMachine`, `DeleteStateMachine`, `DescribeStateMachine`, `ListStateMachines`, `StartExecution`, `StartSyncExecution`, `StopExecution`, `DescribeExecution`, `ListExecutions`, `GetExecutionHistory`, `SendTaskSuccess`, `SendTaskFailure`, `SendTaskHeartbeat`, `ValidateStateMachineDefinition`, `ListStateMachineVersions`, `ListTagsForResource`, `TagResource`, `UntagResource` |
 | States | `Task`, `Choice`, `Wait`, `Pass`, `Parallel`, `Map` (inline, with `MaxConcurrency`), `Succeed`, `Fail` |
 | Data flow | `InputPath`, `Parameters`, `ResultSelector`, `ResultPath`, `OutputPath`, the `$$` context object |
 | Intrinsics | `States.Format`, `States.UUID`, `States.Array`, `States.JsonToString`, `States.StringToJson`, `States.MathAdd` |
@@ -80,11 +84,38 @@ Not supported: distributed S3 Map, JSONata, activity polling (`GetActivityTask`)
 
 `ui/` is a React 19, TypeScript and React Flow app that the Spring Boot application serves at `/`. Pick a state machine to see its graph (labelled Choice branches, dashed Catch edges, collapsible Parallel and Map groups), start an execution, and watch states turn blue, green or red as events stream in. Selecting a state shows its input, its output and a diff between them. Reads use the same JSON RPC as any SDK, and live updates come from `GET /api/executions/{arn}/events` (server-sent events with replay and `Last-Event-ID`).
 
+![Statehelm Studio showing the choice-demo state machine mid-run: Validate and Route finished, Approve running, the remaining states idle, and the event log on the right.](ui/docs/choice-mid-run.png)
+
 For UI development: `cd ui && npm ci && npm run mock`, then `npm run dev`.
 
 ## Design
 
 PostgreSQL is the single source of truth, and any number of replicas can run against it.
+
+```mermaid
+flowchart LR
+    Client["boto3, SDKs, Studio"]
+    subgraph R["Replicas (any number)"]
+        API["API: POST / and SSE"]
+        Eng["Engine: claim and run steps"]
+        Reap["Reaper and sweepers"]
+    end
+    subgraph PG["PostgreSQL 16"]
+        Steps[("step_jobs")]
+        Tokens[("task_tokens")]
+        Events[("execution_events")]
+    end
+    Targets["HTTP and SQS targets"]
+
+    Client --> API
+    Eng -- "claim with SKIP LOCKED, lease" --> Steps
+    Eng -- "one transaction per transition" --> Events
+    Eng -- "calls, SSRF-guarded" --> Targets
+    Reap -- "expired leases back to PENDING" --> Steps
+    Reap -- "timed-out tokens" --> Tokens
+    Events -- "polled by each replica" --> API
+    API -. "SSE stream" .-> Client
+```
 
 ```
 statehelm-core/      sealed AslState AST, contracts, error types, Flyway migrations
@@ -128,10 +159,10 @@ tests/chaos/run.sh                 # 3 replicas, random SIGKILLs, then checks ev
 cd ui && npm ci && npm test        # UI unit tests
 ```
 
-- About 280 JUnit tests across the modules.
-- A 29-test `boto3` conformance suite (`tests/boto3-compat/`) that runs against the built application.
+- About 380 JUnit tests across the modules.
+- A 37-test `boto3` conformance suite (`tests/boto3-compat/`) that runs against the built application.
 - A crash-recovery test: 200 executions across 3 replicas with 8 `SIGKILL`s ended with all 200 succeeded, no lost transitions, no duplicate events and no stuck steps.
-- CI runs the Java tests, the `boto3` suite and the crash-recovery test on every push.
+- CI runs the Java tests, the `boto3` suite, the crash-recovery test, the UI build and tests, and a Docker image build with a smoke test on every push.
 
 ## Configuration
 
@@ -154,9 +185,9 @@ Metrics are exposed at `/actuator/prometheus`.
 
 ## Known gaps
 
-- The AWS Terraform provider also calls `ValidateStateMachineDefinition`, `ListStateMachineVersions`, `ListTagsForResource`, `TagResource` and `UntagResource`, which are not implemented. `infra/terraform-test/` passes only through a test shim.
+- Published state machine versions are not supported. `ListStateMachineVersions` always returns an empty list, and `publish` and `versionDescription` on `CreateStateMachine` are ignored.
 - `traceHeader` on `StartExecution` is accepted and dropped.
-- SQS support has not been tested against a real queue.
+- SQS is tested against ElasticMQ, an SQS-compatible server, but not against AWS SQS itself.
 - Demo-mode execution caps are enforced per process, so several replicas could slightly exceed them.
 - The Cloudflare Tunnel deployment in `docs/deploy.md` has not been tested end to end.
 

@@ -38,6 +38,7 @@ public final class DemoRpcGuard implements SfnRpcHandler {
             case CREATE_STATE_MACHINE -> create(action, body);
             case UPDATE_STATE_MACHINE -> update(action, body);
             case DELETE_STATE_MACHINE -> delete(action, body);
+            case TAG_RESOURCE, UNTAG_RESOURCE -> tagChange(action, body);
             case START_EXECUTION, START_SYNC_EXECUTION -> start(action, body);
             default -> delegate.handle(action, body);
         };
@@ -60,10 +61,21 @@ public final class DemoRpcGuard implements SfnRpcHandler {
         return delegate.handle(action, body);
     }
 
+    private JsonNode tagChange(SfnAction action, JsonNode body) {
+        if (DemoSeeds.isSeededArn(body.path("resourceArn").asText(null))) {
+            throw seededDenied();
+        }
+        return delegate.handle(action, body);
+    }
+
+    private static AwsStepFunctionsException seededDenied() {
+        return new AwsStepFunctionsException("AccessDeniedException", 400,
+                "The seeded demo state machines cannot be updated or deleted in demo mode");
+    }
+
     private void rejectSeeded(JsonNode body) {
         if (DemoSeeds.isSeededArn(body.path("stateMachineArn").asText(null))) {
-            throw new AwsStepFunctionsException("AccessDeniedException", 400,
-                    "The seeded demo state machines cannot be updated or deleted in demo mode");
+            throw seededDenied();
         }
     }
 

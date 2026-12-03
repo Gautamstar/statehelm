@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Applies the state machine with Terraform/OpenTofu, starts an execution via boto3, expects SUCCEEDED,
 # then destroys. If STATEHELM_ENDPOINT is unset, starts Postgres (docker, port 54330) and the app jar.
-# Usage: infra/terraform-test/run.sh [--no-shim]   (--no-shim shows the raw missing-RPC failure)
+# Usage: infra/terraform-test/run.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd ../.. && pwd)"
@@ -28,15 +28,7 @@ if [ -z "${STATEHELM_ENDPOINT:-}" ]; then
   STATEHELM_ENDPOINT=http://127.0.0.1:18090
   for _ in $(seq 1 60); do curl -sf "$STATEHELM_ENDPOINT/actuator/health" >/dev/null && break; sleep 1; done
 fi
-if [ "${1:-}" != "--no-shim" ]; then
-  # The AWS provider calls RPCs Statehelm does not implement yet; see shim.py.
-  python3 shim.py 18091 "$STATEHELM_ENDPOINT" &
-  CLEANUP+=("kill $!")
-  sleep 1
-  TF_ENDPOINT=http://127.0.0.1:18091
-else
-  TF_ENDPOINT="$STATEHELM_ENDPOINT"
-fi
+TF_ENDPOINT="$STATEHELM_ENDPOINT"
 export TF_VAR_endpoint="$TF_ENDPOINT"
 
 "$TF" init -upgrade -input=false -no-color >/dev/null
