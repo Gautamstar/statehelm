@@ -4,8 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd .. && pwd)"
-export DOCKER_HOST="${DOCKER_HOST:-unix://~/.orbstack/run/docker.sock}"
-export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home}"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../scripts/env.sh"
 REPLICAS="${REPLICAS:-1}"; VUS="${VUS:-32}"; DURATION="${DURATION:-30s}"
 JAR="$ROOT/statehelm-app/target/statehelm-app-0.1.0-SNAPSHOT.jar"
 [ -f "$JAR" ] || (cd "$ROOT" && mvn -pl statehelm-app -am package -DskipTests -q)

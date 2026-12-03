@@ -7,8 +7,7 @@ cd "$(dirname "$0")"
 ROOT="$(cd ../.. && pwd)"
 TF="$(command -v tofu || command -v terraform || true)"
 [ -n "$TF" ] || { echo "neither tofu nor terraform installed"; exit 2; }
-export DOCKER_HOST="${DOCKER_HOST:-unix://~/.orbstack/run/docker.sock}"
-export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home}"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/env.sh"
 PY="$ROOT/tests/chaos/.venv/bin/python"
 if [ ! -x "$PY" ]; then python3 -m venv "$ROOT/tests/chaos/.venv"; "$ROOT/tests/chaos/.venv/bin/pip" install -q -r "$ROOT/tests/chaos/requirements.txt"; fi
 

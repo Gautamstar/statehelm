@@ -36,7 +36,7 @@ docker run --rm -d --name statehelm-pg \
 2. Start `statehelm-app` with `DEV_BYPASS` authentication:
 
 ```sh
-JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
+JAVA_HOME="$(/usr/libexec/java_home -v 21)" \
 STATEHELM_AUTH_MODE=DEV_BYPASS \
 mvn -pl statehelm-app -am spring-boot:run
 ```

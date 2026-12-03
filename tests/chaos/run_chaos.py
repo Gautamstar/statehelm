@@ -40,7 +40,7 @@ LOGS = HERE / "logs"
 PG_PORT = 54329
 BASE_PORT = 18081
 STUB_PORT = 18099
-JAVA = os.environ.get("JAVA_HOME", "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home") + "/bin/java"
+JAVA = os.path.join(os.environ["JAVA_HOME"], "bin", "java") if os.environ.get("JAVA_HOME") else "java"
 if not Path(JAVA).exists():
     JAVA = "java"
 
