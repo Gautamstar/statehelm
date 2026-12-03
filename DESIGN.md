@@ -196,7 +196,7 @@ Two families. Route geometry: 14px lines, round caps and joins, circular station
 
 ### Buttons
 - **Shape:** slightly squared (2px radius).
-- **Primary (Ride the demo):** Ink fill, Paper text, Archivo 700 at 1.05rem, padding 1.1rem 1.75rem.
+- **Primary (Replay a run):** Ink fill, Paper text, Archivo 700 at 1.05rem, padding 1.1rem 1.75rem.
 - **Hover / Focus:** fill shifts to Main Line Blue over 0.2s on an expo-out curve (cubic-bezier(0.16, 1, 0.3, 1)); active nudges 1px down. Focus is a 3px Main Line Blue outline with 3px offset. While the replay plays the button turns Muted Ink with a progress cursor and `aria-disabled`.
 - **Quiet link:** 700 weight inline link beside the button, underline 2px at 0.22em offset.
 - **Exit link:** outlined 2px ink box, 1rem 1.6rem padding, inverts to ink fill on hover.

@@ -47,7 +47,9 @@ machine = sfn.create_state_machine(
     }),
 )
 run = sfn.start_execution(stateMachineArn=machine["stateMachineArn"], input="{}")
-while (status := sfn.describe_execution(executionArn=run["executionArn"])["status"]) == "RUNNING":
+while (
+    status := sfn.describe_execution(executionArn=run["executionArn"])["status"]
+) == "RUNNING":
     time.sleep(0.5)
 print(status)  # SUCCEEDED
 ```

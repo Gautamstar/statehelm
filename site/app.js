@@ -201,8 +201,8 @@
     restMarker.place("start");
     setStation("start", "idle");
     setChip("ready", "Ready");
-    announceEl.textContent = "Press Ride the demo to replay a recorded run.";
-    rideBtn.textContent = "Ride the demo";
+    announceEl.textContent = "Press Replay a run to play back a recorded execution.";
+    rideBtn.textContent = "Replay a run";
     rideBtn.removeAttribute("aria-disabled");
     running = false;
   }
@@ -258,7 +258,7 @@
     var eventsEl = document.querySelector(".events");
     if (eventsEl) { eventsEl.open = true; }
     rideBtn.setAttribute("aria-disabled", "true");
-    rideBtn.textContent = "Riding";
+    rideBtn.textContent = "Replaying";
     setChip("running", "Running");
 
     var chain = Promise.resolve(true);
@@ -275,7 +275,7 @@
       if (!alive || token !== runId) { return; }
       running = false;
       rideBtn.removeAttribute("aria-disabled");
-      rideBtn.textContent = "Ride again";
+      rideBtn.textContent = "Replay again";
     });
   }
 
