@@ -80,7 +80,7 @@ Because `attempt` increments on every claim, a step that repeatedly crashes or t
 
 ### One transaction per transition
 
-`StateExecutor` never writes to the database (aside from registering a task token before invoking a `.waitForTaskToken` target and extending a task lease). All state transitions happen inside `TransitionService.apply`, which locks the execution row first (`SELECT status FROM executions WHERE arn = :a FOR UPDATE`) to establish a consistent lock order across all writers (`TransitionService`, `ExecutionEngine.resolveToken`, `ExecutionEngine.stopExecution`, `TokenTimeoutSweeper`, `ExecutionTimeoutSweeper`). Every `step_jobs` update includes `WHERE id = :id AND status = :st AND attempt = :att`; if zero rows match, `StaleStepException` aborts the transaction.
+`StateExecutor` never writes to the database (aside from registering a task token before invoking a `.waitForTaskToken` target and extending a task lease). All state transitions happen inside `TransitionService.apply`, which locks the execution row first (`SELECT status FROM executions WHERE arn = :a FOR UPDATE`) to establish a consistent lock order across all writers (`TransitionService`, `TaskTokenCallbacks.resolveToken`, `ExecutionEngine.stopExecution`, `TokenTimeoutSweeper`, `ExecutionTimeoutSweeper`). Every `step_jobs` update includes `WHERE id = :id AND status = :st AND attempt = :att`; if zero rows match, `StaleStepException` aborts the transaction.
 
 ### Join barriers for Parallel and Map
 
@@ -108,7 +108,7 @@ Neither `WaitState` nor `Retry` backoff holds a thread asleep. On the first visi
 
 When a `TaskState` resource ends with `.waitForTaskToken`, `StateExecutor.task` generates a UUID token, injects it into `$$.Task.Token` in `AslContext`, registers a `PENDING` row in `task_tokens` (`TaskTokenRepository.register`) with `timeout_deadline` and optional `heartbeat_deadline`, strips the suffix, and invokes the target. `HttpTaskInvoker` sends the token in both the `X-Statehelm-Task-Token` header and the JSON payload (`TaskPayloads.withTaskToken`) and returns `InvocationResult.WaitingForToken` on 2xx. `TransitionService.awaitToken` parks the step as `WAITING_TOKEN` with `retry_state.token`.
 
-External callbacks call `SendTaskSuccess`, `SendTaskFailure`, or `SendTaskHeartbeat` (`ExecutionEngine.sendTaskSuccess`, `sendTaskFailure`, `sendTaskHeartbeat`). Because a fast target can call back before `HttpTaskInvoker` returns and parks the step, `ExecutionEngine.resolveToken` handles the `IN_FLIGHT` race explicitly: `recordEarlyResult` stores the callback payload under `retry_state.earlyResult`, and `TransitionService.awaitToken` checks `earlyResult` before parking so the callback is never lost.
+External callbacks call `SendTaskSuccess`, `SendTaskFailure`, or `SendTaskHeartbeat` (`ExecutionEngine.sendTaskSuccess`, `sendTaskFailure` and `sendTaskHeartbeat`, which delegate to `TaskTokenCallbacks`). Because a fast target can call back before `HttpTaskInvoker` returns and parks the step, `TaskTokenCallbacks.resolveToken` handles the `IN_FLIGHT` race explicitly: `recordEarlyResult` stores the callback payload under `retry_state.earlyResult`, and `TransitionService.awaitToken` checks `earlyResult` before parking so the callback is never lost.
 
 ### Lease reaper and timeout sweepers
 
