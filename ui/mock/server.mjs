@@ -1,4 +1,4 @@
-// Dev mock of the Statehelm API: AWS JSON RPC on POST / plus the SSE stream from HANDOFF section 13.
+// Dev mock of the Statehelm API: AWS JSON RPC on POST / plus the SSE stream described in docs/architecture.md (SSE event stream).
 // Usage: node mock/server.mjs   (PORT, default 8080). Start input may include "_stepMs" to pace events.
 import http from 'node:http';
 

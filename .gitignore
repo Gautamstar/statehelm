@@ -29,6 +29,6 @@ Thumbs.db
 !.env.example
 statehelm-app/src/main/resources/static/
 
-# Local coordination notes (not part of the public repo)
-HANDOFF.md
-HANDOFF.private.md
+
+# Local tool settings
+.claude/
