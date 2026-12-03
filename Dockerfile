@@ -46,7 +46,7 @@ RUN mvn -pl statehelm-app -am package -DskipTests -B \
     && cp statehelm-app/target/statehelm-app-*.jar /workspace/app.jar
 
 # Stage 3: slim JRE 21 runtime as non-root user.
-FROM eclipse-temurin:21.0.6_7-jre-alpine AS runtime
+FROM eclipse-temurin:24.0.2_12-jre-alpine AS runtime
 
 RUN addgroup -S statehelm && adduser -S -G statehelm statehelm
 
