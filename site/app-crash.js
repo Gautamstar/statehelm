@@ -294,7 +294,7 @@
         clockEl.removeAttribute("data-compressed");
         clockEl.textContent = fmt(b.t);
         apply(b);
-        return wait(DWELL_MS, token);
+        return i === beats.length - 1 ? true : wait(DWELL_MS, token);
       });
     });
     chain.then(function (alive) {
