@@ -45,6 +45,7 @@
       <p class="lede">Statehelm runs AWS Step Functions style state machines on a PostgreSQL you already operate. It speaks the Step Functions API (tested with boto3) and needs only Postgres.</p>
       <div class="actions">
         <button type="button" class="btn" id="ride">Replay a run</button>
+        <button type="button" class="btn btn--outline" id="crash" aria-controls="crash-figure">Replay a crash</button>
         <a class="quiet" href="https://github.com/Gautamstar/statehelm" rel="noopener">Read the source</a>
       </div>
     </div>
@@ -60,6 +61,22 @@
       <details class="events">
         <summary>All recorded events</summary>
         <ol id="log"></ol>
+      </details>
+    </figure>
+
+    <figure class="map map--crash" id="crash-figure" aria-labelledby="crash-caption" hidden>
+      <div class="map-bar">
+        <span class="chip" id="crash-chip" data-state="ready"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2.5"/></svg><span id="crash-chip-text">Ready</span></span>
+        <span class="machine">crash-demo, 3 replicas</span>
+      </div>
+      <p class="announce" id="crash-announce" aria-live="polite">Press Replay a crash to play back a recorded run in which one replica is killed.</p>
+      <p class="readout"><span class="readout-label">Time since start</span> <output id="crash-clock">+0.00 s</output></p>
+      <p class="readout"><span class="readout-label">Step lease</span> <span id="crash-lease">No step is leased yet.</span></p>
+      <svg id="crash-map" role="img" aria-label="Three horizontal lanes, one for each replica. Replica 2 runs Validate, then claims Charge and is killed with SIGKILL. After its lease expires, Charge goes back to pending and Replica 1 runs it again. Replica 3 then runs Notify and the execution succeeds. The list of recorded changes below gives the same steps as text."></svg>
+      <figcaption id="crash-caption">Recorded from one real run: three engine replicas on one PostgreSQL, one execution of a three-task machine. Replica 2 was stopped with SIGKILL while it held the step Charge. The step lease was about 11 seconds (a lease setting of 6 seconds plus the task's 5 second timeout) and the reaper ran every second. The long wait is compressed in the replay, and the times shown are the real ones. The task endpoint received the Charge call twice, so a task must tolerate a repeated call. A live demo will replace this recording.</figcaption>
+      <details class="events" id="crash-events">
+        <summary>All recorded changes</summary>
+        <ol id="crash-log"></ol>
       </details>
     </figure>
   </section>
@@ -219,6 +236,8 @@ print(status)  # SUCCEEDED</code></pre>
 </footer>
 
 <script src="recording.js"></script>
+<script src="recording-crash.js"></script>
+<script src="app-crash.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
