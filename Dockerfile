@@ -4,11 +4,11 @@
 ARG BUILD_UI=true
 
 # Stage 1a: empty static output used when BUILD_UI=false.
-FROM node:22.14.0-alpine3.21 AS ui-false
+FROM node:25.2.1-alpine3.21 AS ui-false
 RUN mkdir -p /out/dist
 
 # Stage 1b: build the Studio UI when BUILD_UI=true.
-FROM node:22.14.0-alpine3.21 AS ui-true
+FROM node:25.2.1-alpine3.21 AS ui-true
 WORKDIR /ui
 COPY ui/package.json ui/package-lock.json ./
 RUN npm ci
