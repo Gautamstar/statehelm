@@ -14,7 +14,7 @@ flowchart LR
         ASL["statehelm-asl\nAslCompiler, JsonPathEvaluator,\nChoiceEvaluator, RetryPolicy"]
         Targets["statehelm-targets\nTaskInvokerRouter, HttpTaskInvoker,\nSsrfGuard, SqsTaskInvoker"]
     end
-    PG[("PostgreSQL 16\n8 tables (V1__init.sql)")]
+    PG[("PostgreSQL 16\n9 tables (V1, V2)")]
     Ext["HTTP / SQS Targets"]
 
     Clients -- "POST / (AWS JSON 1.0)" --> API
@@ -34,7 +34,7 @@ The Maven reactor (`pom.xml`) is split into six Java modules plus the React fron
 
 | Module | Package(s) | Responsibility | Compile dependencies |
 | :--- | :--- | :--- | :--- |
-| `statehelm-core` | `dev.statehelm.core.asl`, `.api`, `.error` | Sealed `AslState` AST (`TaskState`, `PassState`, `ChoiceState`, `WaitState`, `ParallelState`, `MapState`, `SucceedState`, `FailState`), `StateMachineDefinition`, `AslContext`, `SfnAction`, `SfnRpcHandler`, `AslDefinitionCompiler`, AWS/ASL error types, and Flyway migration `V1__init.sql`. | `jackson-databind`, `jackson-datatype-jsr310`, `slf4j-api`. No Spring Web, no Jayway JsonPath, no HTTP client. |
+| `statehelm-core` | `dev.statehelm.core.asl`, `.api`, `.error` | Sealed `AslState` AST (`TaskState`, `PassState`, `ChoiceState`, `WaitState`, `ParallelState`, `MapState`, `SucceedState`, `FailState`), `StateMachineDefinition`, `AslContext`, `SfnAction`, `SfnRpcHandler`, `AslDefinitionCompiler`, AWS/ASL error types, and the Flyway migrations (`V1__init.sql`, `V2__resource_tags.sql`). | `jackson-databind`, `jackson-datatype-jsr310`, `slf4j-api`. No Spring Web, no Jayway JsonPath, no HTTP client. |
 | `statehelm-asl` | `dev.statehelm.asl` | `AslParser`, `AslValidator`, `AslCompiler`, `JsonPathEvaluator`, `IntrinsicEvaluator` (`States.Format`, `UUID`, `Array`, `JsonToString`, `StringToJson`, `MathAdd`), `PayloadTemplateEvaluator`, `ChoiceEvaluator`, `RetryPolicy`, and in-memory `AslInterpreter`. | `statehelm-core`, `com.jayway.jsonpath:json-path`. |
 | `statehelm-targets` | `dev.statehelm.targets` | `TaskInvoker` SPI, `InvocationRequest`, `InvocationResult`, `TaskInvokerRouter`, `HttpTaskInvoker`, `SsrfGuard`, `DemoTargetPolicy`, `SqsTaskInvoker`, `SqsPort`, `TaskPayloads`. | `statehelm-core`, Apache `httpclient5`. |
 | `statehelm-engine` | `dev.statehelm.engine` | `ExecutionEngine`, `EngineConfig`, `StepClaimRepository`, `StepRunner`, `StateExecutor`, `TransitionService`, `StepRepository`, `EventWriter`, `TaskTokenRepository`, `ExecutionTerminator`, `LeaseReaper`, `TokenTimeoutSweeper`, `ExecutionTimeoutSweeper`. | `statehelm-core`, `statehelm-asl`, `statehelm-targets`, `spring-jdbc`, `slf4j-api`. Does not depend on `statehelm-api`. |
@@ -59,7 +59,7 @@ For `StartSyncExecution` (EXPRESS state machines), `EngineExecutionCommands.star
 
 ## Data model
 
-The schema lives in `statehelm-core/src/main/resources/db/migration/V1__init.sql` and defines eight tables:
+The schema lives in `statehelm-core/src/main/resources/db/migration/V1__init.sql` and defines eight tables, and `V2__resource_tags.sql` adds a ninth, `resource_tags`:
 
 - **`state_machines`**: State machine metadata (`arn` PK, unique `name`, `definition_json`, `role_arn`, `type` in `STANDARD`/`EXPRESS`, `status` in `ACTIVE`/`DELETING`, `current_revision_id` FK to `state_machine_revisions`).
 - **`state_machine_revisions`**: Immutable snapshots of `definition_json` (`revision_id` UUID PK, `state_machine_arn` FK `ON DELETE RESTRICT`). Every execution pins a `revision_id` at start so `UpdateStateMachine` never mutates in-flight executions.

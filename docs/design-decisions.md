@@ -92,3 +92,18 @@ This document records the core architectural choices in Statehelm, the constrain
 - Clear Apache-2.0 provenance and a compact, Java-21-idiomatic codebase (pattern matching over sealed `AslState` and `Outcome` types).
 - Subtle edge cases of AWS Step Functions behavior (such as error ordering or uncommon JSONPath/intrinsic corner cases) can differ from AWS until covered by a golden fixture or `boto3` conformance test.
 - Scope is intentionally focused on the v1 core: distributed S3 Map, JSONata, activity polling, and native AWS service integrations beyond HTTP and optional SQS are out of scope.
+
+## Terraform provider RPCs: tags, validation and versions
+
+**Context:** The AWS Terraform provider calls `ValidateStateMachineDefinition`, `ListStateMachineVersions`, `ListTagsForResource`, `TagResource` and `UntagResource` around every `aws_sfn_state_machine` apply. Without them `apply` fails with `UnknownOperationException`.
+
+**Decision:**
+- **Tags are persisted.** `V2__resource_tags.sql` adds `resource_tags (resource_arn, tag_key, tag_value)` with a cascading foreign key to `state_machines`, so `purgeLocked` needs no extra delete. `TagStore` enforces the public limits: at most 50 tags per resource, keys of 1 to 128 characters, values of 0 to 256 characters, no `aws:` key prefix, no duplicate keys in one request. Character-set rules for keys and values are not enforced. `TagResource` upserts and runs in one transaction under a row lock on the machine, so a request that would exceed 50 tags fails with `TooManyTags` and changes nothing. `CreateStateMachine` accepts `tags` and stores them in the same transaction as the machine. Only state machine ARNs are taggable (Statehelm has no activities). Unknown ARNs return `ResourceNotFound`, malformed ones `InvalidArn`.
+- **No published versions.** Statehelm keeps internal revisions (`state_machine_revisions`) so running executions keep their definition, but it has no numbered, immutable, published versions or aliases. `ListStateMachineVersions` validates the ARN, returns `StateMachineDoesNotExist` for unknown machines and otherwise returns an empty `stateMachineVersions` list, which is the correct shape for a machine with no versions. `publish` and `versionDescription` on `CreateStateMachine` are ignored. Versioning was left out on purpose instead of shipping a half-working version of it.
+- **Validation reuses the compiler.** `ValidateStateMachineDefinition` calls the same `AslDefinitionCompiler` as `CreateStateMachine` and returns `result: OK` or `FAIL` with one `ERROR` diagnostic per validator message (`INVALID_JSON_DESCRIPTION` for JSON syntax problems, `SCHEMA_VALIDATION_FAILED` otherwise). The `type` field is checked against `STANDARD` and `EXPRESS`, but the validator applies the same rules to both because the engine does. `maxResults` limits the diagnostics and sets `truncated`. Diagnostics have no `location` yet.
+
+**Consequences:**
+- `infra/terraform-test/run.sh` applies, runs and destroys a state machine with no proxy in front of Statehelm.
+- Tags are not yet returned by `DescribeStateMachine` (the public API does not return them there either).
+- Adding real versions later needs a new table and ARN form (`<arn>:<n>`), which `ArnSupport` does not accept today.
+

@@ -1,10 +1,11 @@
 # Statehelm boto3 Conformance Suite
 
-This pytest suite exercises Statehelm through the official AWS `boto3` Step Functions client, covering all 14 v1 JSON 1.0 RPC actions:
+This pytest suite exercises Statehelm through the official AWS `boto3` Step Functions client, covering all 19 JSON 1.0 RPC actions:
 
 - State machines: `CreateStateMachine`, `DescribeStateMachine`, `ListStateMachines`, `UpdateStateMachine`, `DeleteStateMachine`
 - Executions: `StartExecution`, `StartSyncExecution`, `DescribeExecution`, `ListExecutions`, `GetExecutionHistory`, `StopExecution`
 - Task tokens: `SendTaskSuccess`, `SendTaskFailure`, `SendTaskHeartbeat`
+- Tags, validation and versions: `TagResource`, `UntagResource`, `ListTagsForResource`, `ValidateStateMachineDefinition`, `ListStateMachineVersions`
 
 ## Prerequisites
 

@@ -52,7 +52,7 @@ class V1MigrationIntegrationTest {
     }
 
     @Test
-    void allEightTablesAndRequiredIndexesExist() {
+    void allNineTablesAndRequiredIndexesExist() {
         List<String> tables = jdbc.sql("""
                         SELECT tablename
                         FROM pg_tables
@@ -68,6 +68,7 @@ class V1MigrationIntegrationTest {
                 "executions",
                 "join_barrier_results",
                 "join_barriers",
+                "resource_tags",
                 "state_machine_revisions",
                 "state_machines",
                 "step_jobs",

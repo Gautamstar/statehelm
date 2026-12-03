@@ -106,7 +106,7 @@ while (
     time.sleep(0.5)
 print(status)  # SUCCEEDED</code></pre>
       </div>
-      <p class="fine">The default auth mode skips signature checks. That is fine on your own machine and wrong on an exposed one. The tests use boto3, and other AWS SDKs take the same endpoint override. Terraform needs a test proxy for now (see below).</p>
+      <p class="fine">The default auth mode skips signature checks. That is fine on your own machine and wrong on an exposed one. The tests use boto3, and other AWS SDKs take the same endpoint override. The AWS Terraform provider works too.</p>
       </div>
     </section>
 
@@ -127,8 +127,8 @@ print(status)  # SUCCEEDED</code></pre>
           </tr>
           <tr>
             <th scope="row"><span class="dot" style="--c:var(--violet)"></span>API compatibility</th>
-            <td><strong>29 of 29</strong> passing</td>
-            <td>The official boto3 client against a running engine, across all 14 Step Functions actions in scope.</td>
+            <td><strong>37 of 37</strong> passing</td>
+            <td>The official boto3 client against a running engine, across all 19 Step Functions actions in scope.</td>
           </tr>
           <tr>
             <th scope="row"><span class="dot" style="--c:var(--amber)"></span>Automated checks</th>
@@ -196,7 +196,7 @@ print(status)  # SUCCEEDED</code></pre>
       <div class="stop-body">
       <ul class="notices">
         <li>It supports a subset of the language: no JSONata, distributed S3 Map, activity polling or the 200 plus native AWS integrations.</li>
-        <li>Terraform works only through a test proxy, because the AWS provider calls five actions that are not implemented yet.</li>
+        <li>Published state machine versions are not supported, so ListStateMachineVersions always returns an empty list.</li>
         <li>SQS has an adapter and unit tests, but nobody has run it against a real queue.</li>
         <li>It has not run under production load. There is one benchmark, on a laptop.</li>
         <li>Steps run at least once, so a target that is not safe to call twice needs its own deduplication.</li>

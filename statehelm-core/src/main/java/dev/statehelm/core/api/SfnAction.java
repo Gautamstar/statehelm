@@ -7,7 +7,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * The 14 v1 AWS Step Functions RPC operations exposed under {@code X-Amz-Target: AWSStepFunctions.<Action>}.
+ * The 19 AWS Step Functions RPC operations exposed under {@code X-Amz-Target: AWSStepFunctions.<Action>}.
  */
 public enum SfnAction {
     CREATE_STATE_MACHINE("CreateStateMachine"),
@@ -23,7 +23,12 @@ public enum SfnAction {
     GET_EXECUTION_HISTORY("GetExecutionHistory"),
     SEND_TASK_SUCCESS("SendTaskSuccess"),
     SEND_TASK_FAILURE("SendTaskFailure"),
-    SEND_TASK_HEARTBEAT("SendTaskHeartbeat");
+    SEND_TASK_HEARTBEAT("SendTaskHeartbeat"),
+    VALIDATE_STATE_MACHINE_DEFINITION("ValidateStateMachineDefinition"),
+    LIST_STATE_MACHINE_VERSIONS("ListStateMachineVersions"),
+    LIST_TAGS_FOR_RESOURCE("ListTagsForResource"),
+    TAG_RESOURCE("TagResource"),
+    UNTAG_RESOURCE("UntagResource");
 
     public static final String TARGET_PREFIX = "AWSStepFunctions.";
 

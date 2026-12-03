@@ -34,6 +34,11 @@ public class PostgresSfnRpcHandler implements SfnRpcHandler {
             case SEND_TASK_SUCCESS -> executions.sendTaskSuccess(body);
             case SEND_TASK_FAILURE -> executions.sendTaskFailure(body);
             case SEND_TASK_HEARTBEAT -> executions.sendTaskHeartbeat(body);
+            case VALIDATE_STATE_MACHINE_DEFINITION -> machines.validateDefinition(body);
+            case LIST_STATE_MACHINE_VERSIONS -> machines.listVersions(body);
+            case LIST_TAGS_FOR_RESOURCE -> machines.tags().list(body);
+            case TAG_RESOURCE -> machines.tags().tag(body);
+            case UNTAG_RESOURCE -> machines.tags().untag(body);
         };
     }
 }

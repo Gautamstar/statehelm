@@ -40,7 +40,7 @@ Run with the same `mvn test` command (or `mvn -pl statehelm-engine -am test`, `m
 
 ### 3. `boto3` conformance suite (`tests/boto3-compat/`)
 
-A 29-test `pytest` suite (`test_state_machines.py`, `test_executions.py`, `test_task_tokens.py`) exercising all 14 v1 Step Functions RPC actions through the official AWS `boto3` client against a running `statehelm-app` JAR and PostgreSQL 16. It proves wire-level protocol compatibility (`application/x-amz-json-1.0`, `X-Amz-Target`, timestamps, pagination tokens, AWS error codes, and `StartSyncExecution` with `Config(inject_host_prefix=False)`).
+A 37-test `pytest` suite (`test_state_machines.py`, `test_executions.py`, `test_task_tokens.py`, `test_tags_and_validation.py`) exercising all 19 Step Functions RPC actions through the official AWS `boto3` client against a running `statehelm-app` JAR and PostgreSQL 16. It proves wire-level protocol compatibility (`application/x-amz-json-1.0`, `X-Amz-Target`, timestamps, pagination tokens, AWS error codes, and `StartSyncExecution` with `Config(inject_host_prefix=False)`).
 
 Commands (matches `.github/workflows/ci.yml`):
 
@@ -106,7 +106,7 @@ Recorded laptop numbers and caveats are in `bench/results/RESULTS.md`.
 
 ### 6. Terraform / OpenTofu smoke test (`infra/terraform-test/`)
 
-`infra/terraform-test/run.sh` applies an `aws_sfn_state_machine` resource, starts an execution via `boto3`, verifies `SUCCEEDED`, and destroys the resource. It currently requires a test-only proxy (`infra/terraform-test/shim.py`) because the AWS Terraform provider calls five RPCs that Statehelm does not implement yet (see below).
+`infra/terraform-test/run.sh` applies an `aws_sfn_state_machine` resource, starts an execution via `boto3`, verifies `SUCCEEDED`, and destroys the resource. It talks to Statehelm directly, with no proxy in between.
 
 ```sh
 infra/terraform-test/run.sh
@@ -123,7 +123,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs three jobs on pushes to `main` 
 
 Be aware of the current verification gaps before relying on Statehelm in production:
 
-- **Terraform without a shim:** The AWS provider calls `ValidateStateMachineDefinition`, `ListStateMachineVersions`, `ListTagsForResource`, `TagResource`, and `UntagResource`, which Statehelm returns `UnknownOperationException` for. `infra/terraform-test/run.sh --no-shim` fails today.
+- **Terraform coverage:** the smoke test applies and destroys one `aws_sfn_state_machine` with provider 5.x. It does not exercise tags, `update`, or other resource types, and it is not part of CI.
 - **`traceHeader` persistence:** `StartExecution` accepts `traceHeader` and drops it (`EngineExecutionCommands.begin`); there is no `executions` column for it yet.
 - **Real-queue SQS integration:** `SqsTaskInvoker` and `AwsSqsPort` have unit tests, but SQS has not been tested end to end against AWS SQS or LocalStack.
 - **CI gaps:** `.github/workflows/ci.yml` does not run `ui/` tests or build the `ui/` bundle or the multi-stage `Dockerfile`.
