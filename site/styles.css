@@ -330,3 +330,4 @@ pre code { background: none; padding: 0; font-size: inherit; }
 @media (max-width: 1000px) { .map--crash { max-width: 46rem; } }
 @media (max-width: 860px) { #crash-log li { grid-template-columns: 4.4rem 1fr; gap: 0 0.5rem; } #crash-log li > :nth-child(2) { font-size: 0.75rem; } #crash-log li > :nth-child(3) { grid-column: 1 / -1; } }
 @media (forced-colors: active) { .lane, .link { stroke: CanvasText; } }
+@media (min-width: 1240px) { .shot { max-width: none; } }
