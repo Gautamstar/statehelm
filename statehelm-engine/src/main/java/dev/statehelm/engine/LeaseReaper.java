@@ -45,6 +45,7 @@ public final class LeaseReaper implements AutoCloseable {
     private final EngineConfig config;
     private final TokenTimeoutSweeper tokenSweeper;
     private final ExecutionTimeoutSweeper executionSweeper;
+    private final EngineListener listener;
     private ScheduledExecutorService scheduler;
 
     public LeaseReaper(JdbcClient jdbc, EngineConfig config) {
@@ -52,12 +53,13 @@ public final class LeaseReaper implements AutoCloseable {
     }
 
     LeaseReaper(JdbcClient jdbc, EngineConfig config, TokenTimeoutSweeper tokenSweeper) {
-        this(jdbc, config, tokenSweeper, null);
+        this(jdbc, config, tokenSweeper, null, EngineListener.NONE);
     }
 
     LeaseReaper(JdbcClient jdbc, EngineConfig config, TokenTimeoutSweeper tokenSweeper,
-            ExecutionTimeoutSweeper executionSweeper) {
+            ExecutionTimeoutSweeper executionSweeper, EngineListener listener) {
         this.executionSweeper = executionSweeper;
+        this.listener = listener;
         this.jdbc = jdbc;
         this.config = config;
         this.tokenSweeper = tokenSweeper;
@@ -65,7 +67,15 @@ public final class LeaseReaper implements AutoCloseable {
 
     /** Reaps up to one batch of expired leases and returns the ids that went back to PENDING. */
     public List<UUID> reapOnce() {
-        return jdbc.sql(REAP_SQL).param("batchSize", REAP_BATCH_SIZE).query(UUID.class).list();
+        List<UUID> reaped = jdbc.sql(REAP_SQL).param("batchSize", REAP_BATCH_SIZE).query(UUID.class).list();
+        if (!reaped.isEmpty()) {
+            try {
+                listener.leasesExpired(reaped.size());
+            } catch (RuntimeException e) {
+                LOG.warn("Engine listener failed", e);
+            }
+        }
+        return reaped;
     }
 
     /** Starts reaping every {@link EngineConfig#reaperInterval()}. */

@@ -24,6 +24,9 @@ public final class ExecutionEngine implements AutoCloseable {
     /** Handle for a started execution. */
     public record StartedExecution(String executionArn, Instant startDate) {}
 
+    /** Step jobs in the shared database, so every replica reads the same numbers. */
+    public record StepCounts(long pendingDue, long inFlight) {}
+
     private static final Duration SYNC_MAX_WAIT = Duration.ofMinutes(5);
     private static final long AWAIT_POLL_MILLIS = 20;
 
@@ -39,6 +42,11 @@ public final class ExecutionEngine implements AutoCloseable {
     private final ExecutionTimeoutSweeper executionSweeper;
 
     public ExecutionEngine(DataSource dataSource, TaskInvoker invoker, EngineConfig config) {
+        this(dataSource, invoker, config, EngineListener.NONE);
+    }
+
+    /** Like the three-argument constructor, reporting measurements to {@code listener}. */
+    public ExecutionEngine(DataSource dataSource, TaskInvoker invoker, EngineConfig config, EngineListener listener) {
         this.jdbc = JdbcClient.create(dataSource);
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         this.events = new EventWriter(jdbc);
@@ -50,8 +58,8 @@ public final class ExecutionEngine implements AutoCloseable {
         this.tokenSweeper = new TokenTimeoutSweeper(jdbc, tx, steps, executor, transitions);
         this.terminator = new ExecutionTerminator(jdbc, events);
         this.executionSweeper = new ExecutionTimeoutSweeper(jdbc, tx, terminator);
-        this.reaper = new LeaseReaper(jdbc, config, tokenSweeper, executionSweeper);
-        this.runner = new StepRunner(new StepClaimRepository(jdbc), steps, executor, transitions, config);
+        this.reaper = new LeaseReaper(jdbc, config, tokenSweeper, executionSweeper, listener);
+        this.runner = new StepRunner(new StepClaimRepository(jdbc), steps, executor, transitions, config, listener);
     }
 
     /** The lease reaper, for starting it or driving it manually in tests. */
@@ -236,6 +244,29 @@ public final class ExecutionEngine implements AutoCloseable {
         return jdbc.sql("SELECT status FROM executions WHERE arn = :a").param("a", executionArn).query(String.class).optional();
     }
 
+    /** Counts steps that are due now but unclaimed, and steps that are leased, across all replicas. */
+    public StepCounts countSteps() {
+        return jdbc.sql("""
+                        SELECT (SELECT count(*) FROM step_jobs WHERE status = 'PENDING' AND available_at <= NOW()),
+                               (SELECT count(*) FROM step_jobs WHERE status = 'IN_FLIGHT')
+                        """)
+                .query((rs, n) -> new StepCounts(rs.getLong(1), rs.getLong(2)))
+                .single();
+    }
+
+    /**
+     * Stops claiming and reaping, then waits up to {@code timeout} for the steps this replica has
+     * claimed to finish and commit. Unfinished steps keep their lease, so another replica runs them
+     * once it expires. Call this before {@link #close()} for a graceful shutdown.
+     *
+     * @return true when every claimed step finished in time
+     */
+    public boolean drain(Duration timeout) {
+        reaper.close();
+        return runner.drain(timeout);
+    }
+
+    /** Stops the engine at once. Steps still running are left for lease recovery; see {@link #drain}. */
     @Override
     public void close() {
         reaper.close();
