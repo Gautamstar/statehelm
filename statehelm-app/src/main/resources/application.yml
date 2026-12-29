@@ -25,6 +25,9 @@ management:
         include: health,info,prometheus
 
 statehelm:
+  metrics:
+    # How often the DB-backed gauges are refreshed. Scrapes read the last sample.
+    sample-interval-seconds: ${STATEHELM_METRICS_SAMPLE_INTERVAL_SECONDS:5}
   auth:
     mode: ${STATEHELM_AUTH_MODE:DEV_BYPASS}
     region: ${STATEHELM_REGION:us-east-1}

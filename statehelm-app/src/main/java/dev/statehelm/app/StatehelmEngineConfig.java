@@ -3,6 +3,7 @@ package dev.statehelm.app;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.statehelm.api.ExecutionCommands;
 import dev.statehelm.engine.EngineConfig;
+import dev.statehelm.engine.EngineListener;
 import dev.statehelm.engine.ExecutionEngine;
 import dev.statehelm.targets.DemoTargetPolicy;
 import dev.statehelm.targets.HttpTaskInvoker;
@@ -12,6 +13,7 @@ import dev.statehelm.targets.SqsTaskInvoker;
 import dev.statehelm.targets.SsrfGuard;
 import dev.statehelm.targets.TaskInvoker;
 import dev.statehelm.targets.TaskInvokerRouter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
@@ -86,9 +88,21 @@ public class StatehelmEngineConfig {
                 Duration.ofSeconds(reaperSeconds), d.maxStepClaims());
     }
 
+    @Bean
+    public EngineListener engineMetrics(MeterRegistry registry) {
+        return new EngineMetrics(registry);
+    }
+
     @Bean(initMethod = "start", destroyMethod = "close")
-    public ExecutionEngine executionEngine(DataSource dataSource, TaskInvoker invoker, EngineConfig config) {
-        return new ExecutionEngine(dataSource, invoker, config);
+    public ExecutionEngine executionEngine(DataSource dataSource, TaskInvoker invoker, EngineConfig config,
+            EngineListener listener) {
+        return new ExecutionEngine(dataSource, invoker, config, listener);
+    }
+
+    @Bean(initMethod = "start", destroyMethod = "close")
+    public StepCountSampler stepCountSampler(ExecutionEngine engine, MeterRegistry registry,
+            @Value("${statehelm.metrics.sample-interval-seconds:5}") long intervalSeconds) {
+        return new StepCountSampler(engine::countSteps, Duration.ofSeconds(intervalSeconds), registry);
     }
 
     @Bean
