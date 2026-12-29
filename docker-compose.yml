@@ -35,7 +35,11 @@ services:
       STATEHELM_REGION: ${STATEHELM_REGION:-us-east-1}
       STATEHELM_SQS_ENABLED: ${STATEHELM_SQS_ENABLED:-false}
       STATEHELM_SQS_ENDPOINT: ${STATEHELM_SQS_ENDPOINT:-}
+      STATEHELM_ENGINE_DRAIN_SECONDS: ${STATEHELM_ENGINE_DRAIN_SECONDS:-20}
+      STATEHELM_METRICS_SAMPLE_INTERVAL_SECONDS: ${STATEHELM_METRICS_SAMPLE_INTERVAL_SECONDS:-5}
       JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75.0}
+    # Docker's default of 10 s would kill the app before the drain ends.
+    stop_grace_period: 30s
     ports:
       - "127.0.0.1:${STATEHELM_APP_PORT:-8080}:8080"
     healthcheck:

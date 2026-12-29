@@ -106,6 +106,12 @@ public class StatehelmEngineConfig {
     }
 
     @Bean
+    public EngineDrainLifecycle engineDrainLifecycle(ExecutionEngine engine,
+            @Value("${statehelm.engine.drain-seconds:20}") long drainSeconds) {
+        return new EngineDrainLifecycle(engine, Duration.ofSeconds(drainSeconds));
+    }
+
+    @Bean
     public ExecutionCommands executionCommands(ExecutionEngine engine) {
         return new EngineExecutionCommands(engine);
     }
