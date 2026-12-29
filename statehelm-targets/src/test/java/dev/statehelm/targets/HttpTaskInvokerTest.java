@@ -10,7 +10,12 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.InetAddress;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.Executors;
@@ -40,6 +45,42 @@ class HttpTaskInvokerTest {
     @AfterEach
     void tearDown() {
         server.stop(0);
+    }
+
+    @Test
+    void runsManyCallsToOneHostAtTheSameTime() {
+        int calls = 40;
+        CountDownLatch allArrived = new CountDownLatch(calls);
+        server.createContext(
+                "/together",
+                exchange -> {
+                    allArrived.countDown();
+                    try {
+                        // Nobody gets an answer until every call is here, so any queueing times out.
+                        allArrived.await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    exchange.sendResponseHeaders(200, 2);
+                    try (OutputStream out = exchange.getResponseBody()) {
+                        out.write("{}".getBytes(StandardCharsets.UTF_8));
+                    }
+                });
+        InvocationRequest request =
+                new InvocationRequest(
+                        "arn:exec:1", "CallApi", baseUrl + "/together", "{}", null, Duration.ofSeconds(3));
+
+        List<CompletableFuture<InvocationResult>> results =
+                IntStream.range(0, calls)
+                        .mapToObj(
+                                i ->
+                                        CompletableFuture.supplyAsync(
+                                                () -> localhostInvoker.invoke(request), Thread::startVirtualThread))
+                        .toList();
+
+        assertThat(results)
+                .extracting(CompletableFuture::join)
+                .containsOnly(new InvocationResult.Success("{}"));
     }
 
     @Test

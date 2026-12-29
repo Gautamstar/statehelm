@@ -49,6 +49,13 @@ public final class HttpTaskInvoker implements TaskInvoker {
     public static final int DEFAULT_MAX_RESPONSE_BYTES = 256 * 1024;
     public static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(30);
 
+    /**
+     * Connection cap, in total and per host. The engine already limits how many steps run at once (200 per replica by
+     * default), and this must not be lower: the client library's default of 5 per host makes further calls wait for a
+     * connection until their own task timeout expires, without ever being sent.
+     */
+    private static final int MAX_CONNECTIONS = 200;
+
     private static final int ERROR_SNIPPET_LIMIT = 512;
 
     private final SsrfGuard ssrfGuard;
@@ -95,6 +102,8 @@ public final class HttpTaskInvoker implements TaskInvoker {
     private static CloseableHttpClient buildHttpClient(SsrfGuard guard) {
         HttpClientConnectionManager connectionManager =
                 PoolingHttpClientConnectionManagerBuilder.create()
+                        .setMaxConnTotal(MAX_CONNECTIONS)
+                        .setMaxConnPerRoute(MAX_CONNECTIONS)
                         .setDnsResolver(new GuardedDnsResolver(guard))
                         .setDefaultConnectionConfig(
                                 ConnectionConfig.custom()
@@ -113,6 +122,8 @@ public final class HttpTaskInvoker implements TaskInvoker {
     private static CloseableHttpClient buildLoopbackClient() {
         HttpClientConnectionManager connectionManager =
                 PoolingHttpClientConnectionManagerBuilder.create()
+                        .setMaxConnTotal(MAX_CONNECTIONS)
+                        .setMaxConnPerRoute(MAX_CONNECTIONS)
                         .setDnsResolver(new LoopbackOnlyDnsResolver())
                         .setDefaultConnectionConfig(
                                 ConnectionConfig.custom()
