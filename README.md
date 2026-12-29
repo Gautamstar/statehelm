@@ -159,7 +159,7 @@ tests/chaos/run.sh                 # 3 replicas, random SIGKILLs, then checks ev
 cd ui && npm ci && npm test        # UI unit tests
 ```
 
-- About 380 JUnit tests across the modules.
+- About 400 JUnit tests across the modules.
 - A 37-test `boto3` conformance suite (`tests/boto3-compat/`) that runs against the built application.
 - A crash-recovery test: 200 executions across 3 replicas with 8 `SIGKILL`s ended with all 200 succeeded, no lost transitions, no duplicate events and no stuck steps.
 - CI runs the Java tests, the `boto3` suite, the crash-recovery test, the UI build and tests, and a Docker image build with a smoke test on every push.
@@ -175,9 +175,18 @@ Defaults live in `statehelm-app/src/main/resources/application.yml`.
 | `STATEHELM_AUTH_MODE` | `DEV_BYPASS` | `DEV_BYPASS` skips signature checks (local use only). Use SigV4 mode on any shared or exposed instance. |
 | `STATEHELM_REGION` | `us-east-1` | Region expected in SigV4 credential scopes |
 | `STATEHELM_BIND_ADDRESS` | `127.0.0.1` | Address the HTTP server binds to |
+| `STATEHELM_ENGINE_DRAIN_SECONDS` | `20` | On SIGTERM, how long running steps and HTTP requests may take to finish |
+| `STATEHELM_METRICS_SAMPLE_INTERVAL_SECONDS` | `5` | How often the step gauges are read from Postgres |
+| `MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE` | `readinessState` | Checks behind the readiness probe. Add `,db` to include Postgres. |
 | `statehelm.sqs.enabled` | `false` | Enables the AWS SDK SQS adapter (credentials from the default AWS chain) |
 
-Metrics are exposed at `/actuator/prometheus`.
+Metrics are exposed at `/actuator/prometheus`. Besides the standard JVM, HTTP and connection pool metrics there are:
+
+- `statehelm_steps_pending` and `statehelm_steps_in_flight`: gauges read from the shared database. Every replica reports the same total, so aggregate them with `max()`, not `sum()`.
+- `statehelm_leases_expired_total`: leases the reaper returned to `PENDING`.
+- `statehelm_step_duration_seconds`: histogram by `state_type` and `outcome`.
+
+Liveness and readiness probes are at `/actuator/health/liveness` and `/actuator/health/readiness`. `docs/kubernetes.md` covers probes, graceful shutdown and metrics in detail.
 
 ## Public demo mode
 

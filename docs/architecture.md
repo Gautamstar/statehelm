@@ -37,9 +37,9 @@ The Maven reactor (`pom.xml`) is split into six Java modules plus the React fron
 | `statehelm-core` | `dev.statehelm.core.asl`, `.api`, `.error` | Sealed `AslState` AST (`TaskState`, `PassState`, `ChoiceState`, `WaitState`, `ParallelState`, `MapState`, `SucceedState`, `FailState`), `StateMachineDefinition`, `AslContext`, `SfnAction`, `SfnRpcHandler`, `AslDefinitionCompiler`, AWS/ASL error types, and the Flyway migrations (`V1__init.sql`, `V2__resource_tags.sql`). | `jackson-databind`, `jackson-datatype-jsr310`, `slf4j-api`. No Spring Web, no Jayway JsonPath, no HTTP client. |
 | `statehelm-asl` | `dev.statehelm.asl` | `AslParser`, `AslValidator`, `AslCompiler`, `JsonPathEvaluator`, `IntrinsicEvaluator` (`States.Format`, `UUID`, `Array`, `JsonToString`, `StringToJson`, `MathAdd`), `PayloadTemplateEvaluator`, `ChoiceEvaluator`, `RetryPolicy`, and in-memory `AslInterpreter`. | `statehelm-core`, `com.jayway.jsonpath:json-path`. |
 | `statehelm-targets` | `dev.statehelm.targets` | `TaskInvoker` SPI, `InvocationRequest`, `InvocationResult`, `TaskInvokerRouter`, `HttpTaskInvoker`, `SsrfGuard`, `DemoTargetPolicy`, `SqsTaskInvoker`, `SqsPort`, `TaskPayloads`. | `statehelm-core`, Apache `httpclient5`. |
-| `statehelm-engine` | `dev.statehelm.engine` | `ExecutionEngine`, `EngineConfig`, `StepClaimRepository`, `StepRunner`, `StateExecutor`, `TransitionService`, `StepRepository`, `EventWriter`, `TaskTokenRepository`, `ExecutionTerminator`, `LeaseReaper`, `TokenTimeoutSweeper`, `ExecutionTimeoutSweeper`. | `statehelm-core`, `statehelm-asl`, `statehelm-targets`, `spring-jdbc`, `slf4j-api`. Does not depend on `statehelm-api`. |
+| `statehelm-engine` | `dev.statehelm.engine` | `ExecutionEngine`, `EngineConfig`, `EngineListener`, `StepClaimRepository`, `StepRunner`, `StateExecutor`, `TransitionService`, `StepRepository`, `EventWriter`, `TaskTokenRepository`, `ExecutionTerminator`, `LeaseReaper`, `TokenTimeoutSweeper`, `ExecutionTimeoutSweeper`. | `statehelm-core`, `statehelm-asl`, `statehelm-targets`, `spring-jdbc`, `slf4j-api`. Does not depend on `statehelm-api`. |
 | `statehelm-api` | `dev.statehelm.api`, `.store`, `.events`, `.demo` | `POST /` AWS JSON 1.0 controller (`SfnRpcController`), `SigV4AuthFilter`, `SigV4Verifier`, `PostgresSfnRpcHandler`, `StateMachineStore`, `ExecutionStore`, `DeletingStateMachineFinalizer`, `ExecutionEventsSseController`, `ExecutionEventStream`, and demo guards. | `statehelm-core`, `spring-boot-starter-web`, `spring-boot-starter-actuator`, `spring-jdbc`, `micrometer-registry-prometheus`. Does not depend on `statehelm-engine` or `statehelm-targets`. |
-| `statehelm-app` | `dev.statehelm.app` | Executable Spring Boot JAR (`StatehelmApplication`) wiring all five modules (`StatehelmEngineConfig`, `StatehelmAppConfig`, `StatehelmSqsConfig`, `AwsSqsPort`, `EngineExecutionCommands`, `DemoConfig`, `DemoSeeder`, `StudioController`) and serving built `ui/` assets. | All five modules, Flyway, PostgreSQL JDBC driver, AWS SDK SQS (`url-connection-client`). |
+| `statehelm-app` | `dev.statehelm.app` | Executable Spring Boot JAR (`StatehelmApplication`) wiring all five modules (`StatehelmEngineConfig`, `StatehelmAppConfig`, `StatehelmSqsConfig`, `EngineMetrics`, `StepCountSampler`, `EngineDrainLifecycle`, `AwsSqsPort`, `EngineExecutionCommands`, `DemoConfig`, `DemoSeeder`, `StudioController`) and serving built `ui/` assets. | All five modules, Flyway, PostgreSQL JDBC driver, AWS SDK SQS (`url-connection-client`). |
 
 `statehelm-api` and `statehelm-engine` communicate across a narrow port: `ExecutionCommands` (defined in `statehelm-api`) is implemented by `EngineExecutionCommands` in `statehelm-app`, which delegates to `ExecutionEngine` and translates `EngineException` codes to `AwsStepFunctionsException`.
 
@@ -120,6 +120,10 @@ External callbacks call `SendTaskSuccess`, `SendTaskFailure`, or `SendTaskHeartb
 
 Separately, in `statehelm-api`, `DeletingStateMachineFinalizer` purges `DELETING` state machines once they have no `RUNNING` executions.
 
+### Shutdown and metrics
+
+`ExecutionEngine.drain` stops claiming and waits a bounded time for claimed steps to commit; `ExecutionEngine.close` abandons whatever is left, so an error caused by closing resources is never recorded as a workflow failure. `EngineDrainLifecycle` in `statehelm-app` calls `drain` in the same phase as the graceful HTTP shutdown. The engine has no metrics dependency: it reports to an `EngineListener`, which `EngineMetrics` in `statehelm-app` implements with Micrometer. See `docs/kubernetes.md`.
+
 ## SSE event stream
 
 `ExecutionEventsSseController` exposes `GET /api/executions/{arn}/events` (`text/event-stream`). Because any replica may execute steps, the stream reads directly from PostgreSQL (`execution_events`) rather than using an in-process event bus.
@@ -130,6 +134,7 @@ Each subscriber acquires a lease from `SubscriberLimits` (defaults: 16 per execu
 - Starts from `Last-Event-ID` header, else `?after=` query parameter, else `0`.
 - Reads `ExecutionStore.outcome(arn)` and a page of up to 500 events (`ExecutionEventStream.PAGE_SIZE`) with `event_id > cursor` in `event_id` order, emitting each as `event: <type>`, `id: <event_id>`, and the same JSON shape returned by `GetExecutionHistory`.
 - Polls every 250 ms (`statehelm.sse.poll-millis`) when caught up, emits `: keepalive` comments every 5 s (`statehelm.sse.heartbeat-millis`), and times out after 300 s (`statehelm.sse.timeout-millis`).
+- When the replica shuts down, completes the stream without an `end` event, so the client reconnects and resumes from its cursor.
 - Once the execution is terminal and no unread events remain, emits `event: end` with `{status, output, error, cause}` and completes the stream.
 
 ## Demo mode

@@ -32,9 +32,9 @@ cd ui && npm ci && npm test
 All database-backed tests run against a real `postgres:16-alpine` container started by Testcontainers (requires Docker):
 
 - **`statehelm-core`**: `V1MigrationIntegrationTest` runs Flyway `V1__init.sql` and verifies schema constraints, foreign keys, check constraints, and partial indexes.
-- **`statehelm-engine`**: `StepClaimRepositoryTest` (concurrent multi-threaded claiming with zero duplicates), `StepRunnerTest`, `RetryWaitTest`, `JoinBarrierTest` (`Parallel` and `Map` fan-out/fan-in, `MaxConcurrency`, branch failure cancellation), `LeaseReaperTest`, `AuditFixesTest` (early task-token callbacks arriving while `IN_FLIGHT`, token timeout sweeping, poison-step capping, claim vs semaphore permit bounding), and `FollowUpTest` (heartbeats, state-machine-level `TimeoutSeconds`).
+- **`statehelm-engine`**: `StepClaimRepositoryTest` (concurrent multi-threaded claiming with zero duplicates), `StepRunnerTest`, `RetryWaitTest`, `JoinBarrierTest` (`Parallel` and `Map` fan-out/fan-in, `MaxConcurrency`, branch failure cancellation), `LeaseReaperTest`, `AuditFixesTest` (early task-token callbacks arriving while `IN_FLIGHT`, token timeout sweeping, poison-step capping, claim vs semaphore permit bounding), `EngineDrainTest` (graceful drain, steps that outlive it), `EngineListenerTest` (step outcomes, reaped leases, step counts), and `FollowUpTest` (heartbeats, state-machine-level `TimeoutSeconds`).
 - **`statehelm-api`**: `StateMachineStoreTest`, `ExecutionStoreTest`, `ExecutionEventsSseControllerTest` (DB-backed replay, `Last-Event-ID`, `?after=`, terminal `end` event, subscriber limits), and `DemoPurgeJobTest`.
-- **`statehelm-app`**: `StatehelmAppWiringTest`, `DemoDisabledTest`, `DemoModeIntegrationTest`, and `DemoLimitsIntegrationTest`.
+- **`statehelm-app`**: `StatehelmAppWiringTest`, `DemoDisabledTest`, `DemoModeIntegrationTest`, `DemoLimitsIntegrationTest`, and `KubernetesReadinessTest` (custom metrics, probes with Postgres stopped, shutdown during a running task).
 
 Run with the same `mvn test` command (or `mvn -pl statehelm-engine -am test`, `mvn -pl statehelm-api -am test`, `mvn -pl statehelm-app -am test`).
 
