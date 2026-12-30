@@ -55,10 +55,12 @@ const sm = (name) => `${ACCOUNT}:stateMachine:${name}`;
 const executions = new Map();
 
 const lowerFirst = (s) => s[0].toLowerCase() + s.slice(1);
+/** AWS shares one details field between all state types. */
+const detailsKey = (type) => `${lowerFirst(type.replace(/^[A-Za-z]+(State(?:Entered|Exited))$/, '$1'))}EventDetails`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function emit(exec, type, details) {
-  const ev = { id: exec.events.length + 1, previousEventId: exec.events.length, type, timestamp: Date.now() / 1000, [`${lowerFirst(type)}EventDetails`]: details };
+function emit(exec, type, details, stateName = details.name) {
+  const ev = { id: exec.events.length + 1, previousEventId: exec.events.length, type, timestamp: Date.now() / 1000, [detailsKey(type)]: details, stateName };
   exec.events.push(ev);
   for (const l of exec.listeners) l(ev);
 }
@@ -85,7 +87,7 @@ async function runScope(exec, scope, input, stepMs) {
     if (kind === 'Pass' && s.Result) out = s.ResultPath === '$.decision' ? { ...data, decision: s.Result } : s.Result;
     if (kind === 'Task') {
       if (data.failAt === name || data.failAt === '*') {
-        emit(exec, 'TaskFailed', { error: 'DemoError', cause: 'Forced failure' });
+        emit(exec, 'TaskFailed', { resourceType: 'http', resource: s.Resource, error: 'DemoError', cause: 'Forced failure' }, name);
         await sleep(stepMs);
         const c = s.Catch?.[0];
         if (!c) { emit(exec, 'ExecutionFailed', { error: 'DemoError', cause: 'Forced failure' }); return { failed: true }; }

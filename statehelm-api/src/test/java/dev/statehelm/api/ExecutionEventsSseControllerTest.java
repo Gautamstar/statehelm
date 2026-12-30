@@ -126,6 +126,26 @@ class ExecutionEventsSseControllerTest {
     }
 
     @Test
+    void streamNamesTheFailedStateThatAwsEventsLeaveOut() throws Exception {
+        jdbc.sql("INSERT INTO execution_events (execution_arn, event_id, previous_event_id, type, details_json) VALUES "
+                + "(:arn, 1, 0, 'TaskFailed', '{\"name\":\"Boom\",\"error\":\"E\"}'), "
+                + "(:arn, 2, 1, 'ParallelFailed', '{\"name\":\"Fan\",\"error\":\"E\"}')").param("arn", ARN).update();
+        finish("FAILED", null);
+        Sse sse = connect(ARN, null);
+        assertThat(sse.next().event).isEqualTo("connected");
+
+        JsonNode task = MAPPER.readTree(sse.next().data);
+        assertThat(task.get("stateName").asText()).isEqualTo("Boom");
+        assertThat(task.get("taskFailedEventDetails").has("name")).isFalse();
+        Message parallel = sse.next();
+        assertThat(parallel.event).isEqualTo("ParallelStateFailed");
+        assertThat(MAPPER.readTree(parallel.data).get("stateName").asText()).isEqualTo("Fan");
+
+        JsonNode history = store.history(MAPPER.readTree("{\"executionArn\":\"" + ARN + "\"}"));
+        assertThat(history.findValue("stateName")).isNull();
+    }
+
+    @Test
     void resumesAfterLastEventIdHeaderAndAfterQueryParameter() throws Exception {
         for (int i = 1; i <= 4; i++) {
             addEvent(i, "PassStateEntered");

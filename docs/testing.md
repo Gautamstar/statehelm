@@ -40,7 +40,7 @@ Run with the same `mvn test` command (or `mvn -pl statehelm-engine -am test`, `m
 
 ### 3. `boto3` conformance suite (`tests/boto3-compat/`)
 
-A 37-test `pytest` suite (`test_state_machines.py`, `test_executions.py`, `test_task_tokens.py`, `test_tags_and_validation.py`) exercising all 19 Step Functions RPC actions through the official AWS `boto3` client against a running `statehelm-app` JAR and PostgreSQL 16. It proves wire-level protocol compatibility (`application/x-amz-json-1.0`, `X-Amz-Target`, timestamps, pagination tokens, AWS error codes, and `StartSyncExecution` with `Config(inject_host_prefix=False)`).
+A 42-test `pytest` suite (`test_state_machines.py`, `test_executions.py`, `test_history_events.py`, `test_task_tokens.py`, `test_tags_and_validation.py`) exercising all 19 Step Functions RPC actions through the official AWS `boto3` client against a running `statehelm-app` JAR and PostgreSQL 16. It proves wire-level protocol compatibility (`application/x-amz-json-1.0`, `X-Amz-Target`, timestamps, pagination tokens, AWS error codes, history event shapes checked against the botocore model, and `StartSyncExecution` with `Config(inject_host_prefix=False)`).
 
 Commands (matches `.github/workflows/ci.yml`):
 

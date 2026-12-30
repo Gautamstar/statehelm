@@ -8,6 +8,8 @@ export interface HistoryEvent {
   previousEventId?: number | string;
   type: string;
   timestamp?: string | number;
+  /** Added by the SSE stream: AWS failure events do not say which state failed. */
+  stateName?: string;
   [detailsKey: string]: unknown;
 }
 
@@ -33,16 +35,26 @@ export const KNOWN_EVENT_TYPES: string[] = [
   'TaskFailed', 'TaskTimedOut', 'TaskSucceeded', 'TaskScheduled', 'TaskStarted',
   'ExecutionStarted', 'ExecutionSucceeded', 'ExecutionFailed', 'ExecutionAborted', 'ExecutionTimedOut',
   'MapIterationStarted', 'MapIterationSucceeded', 'MapIterationFailed',
-  'ParallelStateStarted', 'ParallelStateSucceeded', 'ParallelStateFailed',
+  'ParallelStateStarted', 'ParallelStateSucceeded', 'ParallelStateFailed', 'MapStateFailed',
   'WaitStateStarted', 'WaitStateCompleted',
 ];
 
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
-/** Details object for an event, e.g. `taskStateEnteredEventDetails`. */
+/** AWS shares one details field between all state types, e.g. `stateEnteredEventDetails`. */
+const detailsKey = (type: string) =>
+  isEntered(type) ? 'stateEnteredEventDetails' : isExited(type) ? 'stateExitedEventDetails' : `${lowerFirst(type)}EventDetails`;
+
+/** Details object for an event, e.g. `taskFailedEventDetails`. */
 export function detailsOf(event: HistoryEvent): Record<string, unknown> {
-  const d = event[`${lowerFirst(event.type)}EventDetails`];
+  const d = event[detailsKey(event.type)];
   return typeof d === 'object' && d !== null ? (d as Record<string, unknown>) : {};
+}
+
+/** Name of the state an event belongs to, if any. */
+export function stateNameOf(event: HistoryEvent): string | undefined {
+  const name = event.stateName ?? detailsOf(event).name;
+  return typeof name === 'string' ? name : undefined;
 }
 
 /** Parses AWS-style JSON-string payloads; leaves everything else untouched. */
@@ -63,7 +75,7 @@ const isStateFailure = (t: string) => t.endsWith('Failed') && !t.startsWith('Exe
 export function applyEvent(prev: RunState, event: HistoryEvent): RunState {
   const state: RunState = { status: { ...prev.status }, io: { ...prev.io }, execution: prev.execution, open: [...prev.open] };
   const d = detailsOf(event);
-  const name = typeof d.name === 'string' ? d.name : undefined;
+  const name = stateNameOf(event);
   const t = event.type;
 
   if (isEntered(t) && name) {
