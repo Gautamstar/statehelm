@@ -228,16 +228,21 @@ public class ExecutionStore {
 
     /**
      * Returns up to {@code limit} history events with {@code event_id > afterEventId} in ascending order, shaped
-     * exactly like the entries of GetExecutionHistory.
+     * like the entries of GetExecutionHistory plus a top-level {@code stateName}. AWS failure events do not name the
+     * state, and the Studio needs it to mark the right node when branches run in parallel.
      */
     public List<ObjectNode> eventsAfter(String arn, int afterEventId, int limit) {
-        return jdbc.sql("SELECT event_id, previous_event_id, type, details_json::text AS details, timestamp "
+        return jdbc.sql("SELECT event_id, previous_event_id, type, details_json::text AS details, "
+                        + "details_json->>'name' AS state_name, timestamp "
                         + "FROM execution_events WHERE execution_arn = :arn AND event_id > :cur "
                         + "ORDER BY event_id ASC LIMIT :lim")
                 .param("arn", arn).param("cur", afterEventId).param("lim", limit)
-                .query((rs, i) -> eventNode(rs.getInt("event_id"), rs.getInt("previous_event_id"),
-                        rs.getString("type"), rs.getString("details"), rs.getTimestamp("timestamp").toInstant()))
-                .list();
+                .query((rs, i) -> {
+                    ObjectNode n = eventNode(rs.getInt("event_id"), rs.getInt("previous_event_id"),
+                            rs.getString("type"), rs.getString("details"), rs.getTimestamp("timestamp").toInstant());
+                    putIfPresent(n, "stateName", rs.getString("state_name"));
+                    return n;
+                }).list();
     }
 
     /** Returns {@code {status, output?, error?, cause?}} for an execution, or empty when it does not exist. */
@@ -268,11 +273,10 @@ public class ExecutionStore {
 
     private ObjectNode eventNode(int id, int previous, String type, String details, Instant ts) {
         ObjectNode n = mapper.createObjectNode();
-        n.put("id", id).put("previousEventId", previous).put("type", type);
+        n.put("id", id).put("previousEventId", previous).put("type", HistoryEventShape.type(type));
         Json.putTimestamp(n, "timestamp", ts);
         try {
-            n.set(Character.toLowerCase(type.charAt(0)) + type.substring(1) + "EventDetails",
-                    mapper.readTree(details));
+            HistoryEventShape.putDetails(n, type, mapper.readTree(details));
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Corrupt event details for event " + id, ex);
         }

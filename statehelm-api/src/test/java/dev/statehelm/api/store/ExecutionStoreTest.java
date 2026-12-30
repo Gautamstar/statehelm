@@ -3,6 +3,7 @@ package dev.statehelm.api.store;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.statehelm.api.ExecutionCommands;
 import dev.statehelm.core.api.SfnAction;
 import java.time.Instant;
@@ -105,6 +106,45 @@ class ExecutionStoreTest extends PostgresHandlerTestBase {
                 + "\",\"reverseOrder\":true,\"maxResults\":2,\"nextToken\":\"" + rev.get("nextToken").asText() + "\"}");
         assertThat(rest.get("events")).hasSize(1);
         assertThat(rest.get("events").get(0).get("id").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void historyUsesAwsEventShapes() {
+        String arn = start(createMachine("shapes", "STANDARD"), "a", "{}");
+        String[][] rows = {
+                {"ExecutionStarted", "{\"input\":{\"k\":\"v\"}}",
+                        "{\"executionStartedEventDetails\":{\"input\":\"{\\\"k\\\":\\\"v\\\"}\",\"inputDetails\":{\"truncated\":false}}}"},
+                {"MapStateEntered", "{\"name\":\"Each\",\"input\":[1,2]}",
+                        "{\"stateEnteredEventDetails\":{\"name\":\"Each\",\"input\":\"[1,2]\",\"inputDetails\":{\"truncated\":false}}}"},
+                {"TaskFailed", "{\"name\":\"T\",\"resource\":\"https://x.test/a\",\"error\":\"E\",\"cause\":null}",
+                        "{\"taskFailedEventDetails\":{\"resourceType\":\"http\",\"resource\":\"https://x.test/a\",\"error\":\"E\"}}"},
+                {"TaskFailed", "{\"name\":\"T\",\"resource\":\"arn:aws:states:::sqs:sendMessage.waitForTaskToken\"}",
+                        "{\"taskFailedEventDetails\":{\"resourceType\":\"sqs\",\"resource\":\"sendMessage.waitForTaskToken\"}}"},
+                {"TaskFailed", "{\"name\":\"T\",\"resource\":\"arn:aws:sqs:us-east-1:123456789012:q\"}",
+                        "{\"taskFailedEventDetails\":{\"resourceType\":\"sqs\",\"resource\":\"arn:aws:sqs:us-east-1:123456789012:q\"}}"},
+                {"TaskFailed", "{\"name\":\"T\",\"error\":\"E\",\"cause\":\"old row\"}",
+                        "{\"taskFailedEventDetails\":{\"error\":\"E\",\"cause\":\"old row\"}}"},
+                {"MapFailed", "{\"name\":\"Each\",\"error\":\"E\",\"cause\":\"c\"}", "{}"},
+                {"MapStateExited", "{\"name\":\"Each\",\"output\":null}",
+                        "{\"stateExitedEventDetails\":{\"name\":\"Each\",\"output\":\"null\",\"outputDetails\":{\"truncated\":false}}}"},
+                {"ExecutionTimedOut", "{\"error\":\"States.Timeout\",\"cause\":\"c\"}",
+                        "{\"executionTimedOutEventDetails\":{\"error\":\"States.Timeout\",\"cause\":\"c\"}}"},
+        };
+        for (int i = 0; i < rows.length; i++) {
+            jdbc.sql("INSERT INTO execution_events (execution_arn, event_id, previous_event_id, type, details_json) "
+                    + "VALUES (:a, :i, :p, :t, CAST(:d AS jsonb))").param("a", arn).param("i", i + 1).param("p", i)
+                    .param("t", rows[i][0]).param("d", rows[i][1]).update();
+        }
+
+        JsonNode events = call(SfnAction.GET_EXECUTION_HISTORY, "{\"executionArn\":\"" + arn + "\"}").get("events");
+        assertThat(events).hasSize(rows.length);
+        for (int i = 0; i < rows.length; i++) {
+            ObjectNode event = events.get(i).deepCopy();
+            assertThat(event.get("type").asText())
+                    .isEqualTo(rows[i][0].equals("MapFailed") ? "MapStateFailed" : rows[i][0]);
+            event.remove(List.of("id", "previousEventId", "type", "timestamp"));
+            assertThat(event.toString()).as(rows[i][0]).isEqualTo(rows[i][2]);
+        }
     }
 
     @Test

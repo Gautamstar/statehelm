@@ -103,6 +103,9 @@ class StepRunnerTest {
             assertThat(h.runToEnd(arn)).isEqualTo("FAILED");
             assertThat(h.execution(arn)).containsEntry("error", "Custom.Error").containsEntry("cause", "nope");
             assertThat(h.eventTypes(arn)).contains("TaskFailed");
+            assertThat(h.jdbc.sql("SELECT details_json->>'resource' FROM execution_events "
+                    + "WHERE execution_arn = :a AND type = 'TaskFailed'").param("a", arn).query(String.class).single())
+                    .isEqualTo("https://example.test/x");
         }
     }
 

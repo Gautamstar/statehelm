@@ -160,7 +160,7 @@ cd ui && npm ci && npm test        # UI unit tests
 ```
 
 - About 380 JUnit tests across the modules.
-- A 37-test `boto3` conformance suite (`tests/boto3-compat/`) that runs against the built application.
+- A 42-test `boto3` conformance suite (`tests/boto3-compat/`) that runs against the built application.
 - A crash-recovery test: 200 executions across 3 replicas with 8 `SIGKILL`s ended with all 200 succeeded, no lost transitions, no duplicate events and no stuck steps.
 - CI runs the Java tests, the `boto3` suite, the crash-recovery test, the UI build and tests, and a Docker image build with a smoke test on every push.
 

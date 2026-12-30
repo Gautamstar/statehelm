@@ -7,9 +7,11 @@ const ev = (type: string, details: object = {}): HistoryEvent => ({
   type,
   [`${type.charAt(0).toLowerCase()}${type.slice(1)}EventDetails`]: details,
 });
+/** State events as the server sends them: one details field shared by all state types. */
+const stateEv = (type: string, key: string, details: { name: string; input?: string; output?: string }): HistoryEvent => ({ type, stateName: details.name, [key]: details });
 
-const entered = (kind: string, name: string, input: object = {}) => ev(`${kind}StateEntered`, { name, input: JSON.stringify(input) });
-const exited = (kind: string, name: string, output: object = {}) => ev(`${kind}StateExited`, { name, output: JSON.stringify(output) });
+const entered = (kind: string, name: string, input: object = {}) => stateEv(`${kind}StateEntered`, 'stateEnteredEventDetails', { name, input: JSON.stringify(input) });
+const exited = (kind: string, name: string, output: object = {}) => stateEv(`${kind}StateExited`, 'stateExitedEventDetails', { name, output: JSON.stringify(output) });
 
 function Machine({ events, names }: { events: HistoryEvent[]; names: string[] }) {
   const run = deriveRunState(events);
@@ -49,6 +51,14 @@ describe('node coloring from events', () => {
     expect(status('Pay')).toBe('failed');
     expect(screen.getByTestId('node-Pay').textContent).toContain('Failed');
     expect(deriveRunState(events).execution).toBe('FAILED');
+  });
+
+  it('a failure in one parallel branch marks the state the stream names, not the last one entered', () => {
+    const run = deriveRunState([
+      entered('Parallel', 'Fan'), entered('Task', 'Boom'), entered('Task', 'Slow'),
+      { ...ev('TaskFailed', { resourceType: 'http', resource: 'https://x.test', error: 'E' }), stateName: 'Boom' },
+    ]);
+    expect(run.status).toEqual({ Fan: 'running', Boom: 'failed', Slow: 'running' });
   });
 
   it('captures input and output per state', () => {
