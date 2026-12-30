@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ExecutionSummary, StateMachineSummary } from '../api';
-import { detailsOf, type ExecStatus, type HistoryEvent, type RunStatus, type StateIo } from '../events';
+import { stateNameOf, type ExecStatus, type HistoryEvent, type RunStatus, type StateIo } from '../events';
 import { EXEC_ICON, EXEC_LABEL, RUN_ICON, RUN_LABEL, execClass } from '../status';
 import { DiffView, JsonBlock } from './JsonView';
 
@@ -128,8 +128,8 @@ export function EventLog({ events }: { events: HistoryEvent[] }) {
       <h2>Event log <span className="muted">({events.length})</span></h2>
       <ol className="log" tabIndex={0}>
         {events.map((e, i) => {
-          const d = detailsOf(e);
-          const name = typeof d.name === 'string' ? ` · ${d.name}` : '';
+          const state = stateNameOf(e);
+          const name = state ? ` · ${state}` : '';
           const failed = e.type.endsWith('Failed') || e.type.endsWith('TimedOut');
           return (
             <li key={`${e.id ?? i}`} className={failed ? 'log-fail' : undefined}>

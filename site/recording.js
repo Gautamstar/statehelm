@@ -1,5 +1,5 @@
 /* Recorded from one real run of the built-in demo-parallel-catch machine (input {"amount":150}).
-   Event ids, types and state names are the engine's own GetExecutionHistory output; t is seconds since ExecutionStarted. */
+   Event ids, types and state names are the engine's own execution_events rows; t is seconds since ExecutionStarted. */
 window.RECORDING = {
  "machine": "demo-parallel-catch",
  "status": "SUCCEEDED",

@@ -325,6 +325,9 @@ final class TransitionService {
     private void failedEvent(StepContext c, String error, String cause) {
         ObjectNode d = Json.MAPPER.createObjectNode();
         d.put("name", c.stateName());
+        if (c.state() instanceof TaskState task) {
+            d.put("resource", task.resource());
+        }
         d.put("error", error);
         d.put("cause", cause);
         events.append(c.executionArn(), c.state().type() + "Failed", d);

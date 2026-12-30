@@ -1,6 +1,6 @@
 /* Statehelm landing page: draws the demo-parallel-catch state machine as a transit map and
    replays a recorded execution over it. The events come from recording.js, which holds the
-   engine's own GetExecutionHistory output for one real run. */
+   engine's own execution_events rows for one real run. */
 (function () {
   "use strict";
 
