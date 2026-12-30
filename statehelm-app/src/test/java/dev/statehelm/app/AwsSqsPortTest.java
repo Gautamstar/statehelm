@@ -8,6 +8,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import dev.statehelm.targets.SqsPort;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -52,7 +54,8 @@ class AwsSqsPortTest {
     private ApplicationContextRunner runner() {
         return new ApplicationContextRunner()
                 .withUserConfiguration(StatehelmEngineConfig.class, StatehelmSqsConfig.class)
-                .withBean(DataSource.class, () -> mock(DataSource.class));
+                .withBean(DataSource.class, () -> mock(DataSource.class))
+                .withBean(MeterRegistry.class, SimpleMeterRegistry::new);
     }
 
     @Test

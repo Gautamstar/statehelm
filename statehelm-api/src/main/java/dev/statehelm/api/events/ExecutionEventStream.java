@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
@@ -24,12 +25,14 @@ public final class ExecutionEventStream implements Runnable {
     private final SubscriberLimits.Lease lease;
     private final long pollMillis;
     private final long heartbeatMillis;
+    private final Consumer<ExecutionEventStream> onClose;
     private final AtomicBoolean closed = new AtomicBoolean();
     private volatile Thread worker;
     private int cursor;
 
     public ExecutionEventStream(ExecutionStore store, String arn, int afterEventId, SseEmitter emitter,
-                                SubscriberLimits.Lease lease, long pollMillis, long heartbeatMillis) {
+                                SubscriberLimits.Lease lease, long pollMillis, long heartbeatMillis,
+                                Consumer<ExecutionEventStream> onClose) {
         this.store = store;
         this.arn = arn;
         this.cursor = afterEventId;
@@ -37,6 +40,7 @@ public final class ExecutionEventStream implements Runnable {
         this.lease = lease;
         this.pollMillis = pollMillis;
         this.heartbeatMillis = heartbeatMillis;
+        this.onClose = onClose;
         emitter.onCompletion(this::close);
         emitter.onError(ignored -> close());
         emitter.onTimeout(() -> {
@@ -50,9 +54,16 @@ public final class ExecutionEventStream implements Runnable {
         worker = Thread.ofVirtual().name("sse-" + arn).start(this);
     }
 
+    /** Ends the stream without an {@code end} event, so the client reconnects and resumes from its cursor. */
+    public void disconnect() {
+        close();
+        completeQuietly();
+    }
+
     /** Stops the pump and frees the subscriber slot. Idempotent. */
     void close() {
         lease.release();
+        onClose.accept(this);
         if (closed.compareAndSet(false, true)) {
             Thread t = worker;
             if (t != null && t != Thread.currentThread()) {

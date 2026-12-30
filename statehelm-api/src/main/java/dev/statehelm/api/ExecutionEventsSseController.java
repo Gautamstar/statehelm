@@ -4,9 +4,13 @@ import dev.statehelm.api.events.ExecutionEventStream;
 import dev.statehelm.api.events.SubscriberLimits;
 import dev.statehelm.api.store.ExecutionStore;
 import dev.statehelm.core.error.AwsStepFunctionsException;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -38,6 +42,8 @@ public class ExecutionEventsSseController {
     private final long timeoutMillis;
     private final long pollMillis;
     private final long heartbeatMillis;
+    private final Set<ExecutionEventStream> streams = ConcurrentHashMap.newKeySet();
+    private volatile boolean shuttingDown;
 
     public ExecutionEventsSseController(
             ObjectProvider<ExecutionStore> store,
@@ -77,13 +83,29 @@ public class ExecutionEventsSseController {
         SubscriberLimits.Lease lease = limits.acquire(arn);
         try {
             SseEmitter emitter = new SseEmitter(timeoutMillis);
-            new ExecutionEventStream(executions, arn, parseCursor(lastEventId, after), emitter, lease,
-                    pollMillis, heartbeatMillis).start();
+            ExecutionEventStream stream = new ExecutionEventStream(executions, arn, parseCursor(lastEventId, after),
+                    emitter, lease, pollMillis, heartbeatMillis, streams::remove);
+            streams.add(stream);
+            stream.start();
+            if (shuttingDown) {
+                stream.disconnect();
+            }
             return emitter;
         } catch (RuntimeException ex) {
             lease.release();
             throw ex;
         }
+    }
+
+    /**
+     * Ends every open stream when the application starts to shut down. A stream can stay open for
+     * minutes and would otherwise hold up the graceful HTTP shutdown until its time limit. Clients
+     * reconnect with {@code Last-Event-ID} and resume on another replica.
+     */
+    @EventListener(ContextClosedEvent.class)
+    public void disconnectStreams() {
+        shuttingDown = true;
+        streams.forEach(ExecutionEventStream::disconnect);
     }
 
     /** Returns the current number of active SSE subscribers for {@code executionArn}. */

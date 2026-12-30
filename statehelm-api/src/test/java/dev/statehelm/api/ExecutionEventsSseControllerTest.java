@@ -31,6 +31,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -70,6 +71,7 @@ class ExecutionEventsSseControllerTest {
     @Autowired JdbcClient jdbc;
     @Autowired ExecutionStore store;
     @Autowired ExecutionEventsSseController controller;
+    @Autowired ApplicationContext context;
 
     private final HttpClient http = HttpClient.newHttpClient();
     private final List<Sse> open = new ArrayList<>();
@@ -237,6 +239,22 @@ class ExecutionEventsSseControllerTest {
         sse.close();
         await().atMost(Duration.ofSeconds(10)).until(() -> controller.activeSubscriberCount(ARN) == 0);
         assertThat(controller.totalActiveSubscribers()).isZero();
+    }
+
+    @Test
+    void shutdownDisconnectsStreamsWithoutAnEndEventSoClientsResumeElsewhere() throws Exception {
+        // A separate controller, because shutting down is final and the injected one is shared.
+        ExecutionEventsSseController stopping = new ExecutionEventsSseController(
+                context.getBeanProvider(ExecutionStore.class), 2, 3, 60_000, 40, 100);
+        stopping.streamExecutionEvents(ARN, null, null);
+        assertThat(stopping.totalActiveSubscribers()).isEqualTo(1);
+
+        stopping.disconnectStreams();
+        assertThat(stopping.totalActiveSubscribers()).isZero();
+
+        // A request that was already past the connector when shutdown began must not linger either.
+        stopping.streamExecutionEvents(ARN, null, null);
+        assertThat(stopping.totalActiveSubscribers()).isZero();
     }
 
     // ---- helpers ----
